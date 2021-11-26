@@ -56,8 +56,8 @@ my $referer       = $cgi->param('referer')       || undef;
 
 my $txt_from       = $cgi->param('from') || undef;
 my $txt_to         = $cgi->param('to')   || undef;
-my $from           = int($txt_from)      || undef;
-my $to             = int($txt_to)        || undef;
+my $from           = $txt_from ? int($txt_from) : undef;
+my $to             = $txt_to   ? int($txt_to)   : undef;
 my $barcode_length = length($txt_from)   || undef;
 
 my $layouts           = undef;
