@@ -250,7 +250,8 @@ elsif ( $op eq 'cud-add' ) {
     my $chargeperiod_charge_at  = $input->param('chargeperiod_charge_at');
     my $maxissueqty             = strip_non_numeric( scalar $input->param('maxissueqty') );
     my $maxonsiteissueqty       = strip_non_numeric( scalar $input->param('maxonsiteissueqty') );
-    my $renewalsallowed         = $input->param('renewalsallowed');
+    my $renewalsallowed         = strip_non_numeric( scalar $input->param('renewalsallowed') );
+    $renewalsallowed = $renewalsallowed eq q{} ? undef : $renewalsallowed;
     my $unseen_renewals_allowed =
         defined $input->param('unseen_renewals_allowed')
         ? strip_non_numeric( scalar $input->param('unseen_renewals_allowed') )
