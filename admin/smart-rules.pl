@@ -265,6 +265,7 @@ elsif ( $op eq 'cud-add' ) {
     my $no_auto_renewal_after_hard_limit = $input->param('no_auto_renewal_after_hard_limit') || q{};
     my $reservesallowed                  = strip_non_numeric( scalar $input->param('reservesallowed') );
     my $holds_per_record                 = strip_non_numeric( scalar $input->param('holds_per_record') );
+    $holds_per_record = $holds_per_record eq q{} ? undef : $holds_per_record;
     my $holds_per_day                    = strip_non_numeric( scalar $input->param('holds_per_day') );
     my $onshelfholds                     = $input->param('onshelfholds') || 0;
     my $issuelength                      = $input->param('issuelength')  || 0;
