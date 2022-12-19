@@ -451,7 +451,8 @@ if ( $op eq 'else' ) {
     }
     for my $f (qw (branchcode budgetid)) {
         delete $search_params->{$f}
-            if $search_params->{$f} eq '__ANY__'
+            if ! defined $search_params->{$f}
+            || $search_params->{$f} eq '__ANY__'
             || $search_params->{$f} eq '';
     }
     for my $bi (qw (title author isbn publishercode copyrightdate collectiontitle)) {
