@@ -129,7 +129,7 @@ delete $suggestion_only->{budgetid}   if $suggestion_only->{budgetid} eq '__ANY_
 
 unless ( $op eq 'cud-save' ) {
     while ( my ( $k, $v ) = each %$suggestion_only ) {
-        delete $suggestion_only->{$k} if $v eq '';
+        delete $suggestion_only->{$k} if ! defined $v or $v eq '';
     }
 }
 
