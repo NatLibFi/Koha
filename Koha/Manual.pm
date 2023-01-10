@@ -388,7 +388,7 @@ sub get_url {
     return $base_url
         . (
           ( defined $view && exists $mapping->{$view} ) ? $mapping->{$view}
-        : ( exists $mapping->{$file} )                  ? $mapping->{$file}
+        : ( defined $file && exists $mapping->{$file} ) ? $mapping->{$file}
         :                                                 $mapping->{mainpage}
         );
 }
