@@ -31,6 +31,11 @@ or if a Stomp server is not active it will poll the database every 10s for new j
 You can specify some queues only (using --queue, which is repeatable) if you want to run several workers that will handle their own jobs.
 
 --m --max-processes specifies how many jobs to process simultaneously
+--process_new_and_quit        get all new jobs from DB directly,
+                              process them, then exit,
+                              don't get from the RabbitMQ queue
+--process_new_on_start        get all new jobs from DB directly,
+                              process them, then continue
 
 Max processes will be set from the command line option, the environment variable MAX_PROCESSES, or the koha-conf file, in that order of precedence.
 By default the script will only run one job at a time.
@@ -48,6 +53,11 @@ The different values available are:
     default
     long_tasks
 
+=item B<--process_new_and_quit>
+
+Get all new jobs from DB directly, process them, then exit.
+Does not intercommunicates with RabbitMQ dispatcher at all.
+
 =back
 
 =cut
@@ -56,7 +66,7 @@ use Modern::Perl;
 use JSON qw( decode_json );
 use Try::Tiny;
 use Pod::Usage;
-use Getopt::Long;
+use Getopt::Long qw( GetOptions :config no_ignore_case bundling );
 use Parallel::ForkManager;
 use Time::HiRes;
 
@@ -66,6 +76,9 @@ use Koha::BackgroundJobs;
 use C4::Context;
 
 $SIG{'PIPE'} = 'IGNORE';    # See BZ 35111; added to ignore PIPE error when connection lost on Ubuntu.
+
+my $process_new_and_quit;
+my $process_new_on_start;
 
 my ( $help, @queues );
 
@@ -79,6 +92,8 @@ my $not_found_retries = {};
 my $max_retries       = $ENV{MAX_RETRIES} || 10;
 
 GetOptions(
+    'process_new_and_quit' => \$process_new_and_quit,
+    'process_new_on_start' => \$process_new_on_start,
     'm|max-processes=i' => \$max_processes,
     'h|help'            => \$help,
     'queue=s'           => \@queues,
@@ -88,6 +103,29 @@ pod2usage(0) if $help;
 
 unless (@queues) {
     push @queues, 'default';
+}
+
+if ( $process_new_on_start || $process_new_and_quit ) {
+    die "Cannot use --process_new_on_start and --process_new_and_quit at the same time" if $process_new_on_start && $process_new_and_quit;
+
+    # check for extra lost jobs:
+    my $jobs = Koha::BackgroundJobs->search({ status => 'new', queue => \@queues });
+    if($jobs->count()) {
+        warn "Found unprocessed jobs in DB: " . $jobs->count() . ", processing...\n";
+        while ( my $j = $jobs->next ) {
+            warn " - processing job " . $j->id . ", " . $j->type() . ".\n";
+            my $args = try {
+                $j->json->decode($j->data);
+            } catch {
+                Koha::Logger->get({ interface => 'worker' })->warn(sprintf "Cannot decode data for job id=%s", $j->id);
+                $j->status('failed')->store;
+                next;
+            };
+            process_job( $j, { job_id => $j->id, %$args } );
+        }
+    }
+    exit
+        unless $process_new_on_start;
 }
 
 my $notification_method = C4::Context->preference('JobsNotificationMethod') // 'STOMP';
