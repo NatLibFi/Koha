@@ -201,7 +201,7 @@
                                             <br />Publisher: [% order.publishercode | html %]
                                             [%- IF    ( order.publicationyear > 0) -%]
                                                 , [% order.publicationyear | html %]
-                                            [%- ELSIF ( order.copyrightdate   > 0) -%]
+                                            [%- ELSIF ( order.copyrightdate AND order.copyrightdate   > 0 ) -%]
                                                 [% order.copyrightdate | html %]
                                             [% END %]
                                         [% END %]
