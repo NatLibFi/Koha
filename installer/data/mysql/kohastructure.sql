@@ -7379,6 +7379,31 @@ CREATE TABLE `virtualshelves` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `webauthn_credentials`
+--
+
+DROP TABLE IF EXISTS `webauthn_credentials`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `webauthn_credentials` (
+  `webauthn_credential_id` int(11) NOT NULL AUTO_INCREMENT COMMENT 'primary key',
+  `borrowernumber` int(11) NOT NULL COMMENT 'foreign key to borrowers.borrowernumber',
+  `credential_id` varbinary(1024) NOT NULL COMMENT 'WebAuthn credential identifier',
+  `public_key` varbinary(1024) NOT NULL COMMENT 'COSE public key for the credential',
+  `sign_count` int(10) unsigned NOT NULL DEFAULT 0 COMMENT 'signature counter for replay detection',
+  `transports` varchar(255) DEFAULT NULL COMMENT 'comma-separated list of authenticator transports',
+  `nickname` varchar(255) DEFAULT NULL COMMENT 'user-assigned name for the credential',
+  `created_date` timestamp NOT NULL DEFAULT current_timestamp() COMMENT 'date and time the credential was registered',
+  `last_used_date` datetime DEFAULT NULL COMMENT 'date and time the credential was last used to authenticate',
+  PRIMARY KEY (`webauthn_credential_id`),
+  UNIQUE KEY `credential_id` (`credential_id`),
+  KEY `fk_webauthn_credentials_borrowernumber` (`borrowernumber`),
+  CONSTRAINT `fk_webauthn_credentials_borrowernumber` FOREIGN KEY (`borrowernumber`)
+    REFERENCES `borrowers` (`borrowernumber`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `z3950servers`
 --
 
