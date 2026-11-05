@@ -214,3 +214,9 @@ Staff interface:
                   "enabled": Enable
                   "disabled": "Don't enable"
             - two-factor authentication (2FA) for staff members.
+        -
+            - pref: TwoFactorAuthenticationEmailFallback
+              choices:
+                  1: Allow
+                  0: "Don't allow"
+            - staff members to request their two-factor authentication code by email at login. Emailed codes are only as secure as the staff member's mailbox, so choose "Don't allow" to require the authenticator app.

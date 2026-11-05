@@ -40,6 +40,13 @@ sub send_otp_token {
 
     my $c = shift->openapi->valid_input or return;
 
+    unless ( C4::Context->preference('TwoFactorAuthenticationEmailFallback') ) {
+        return $c->render(
+            status  => 403,
+            openapi => { error => 'email_fallback_disabled' }
+        );
+    }
+
     my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
 
     return try {
