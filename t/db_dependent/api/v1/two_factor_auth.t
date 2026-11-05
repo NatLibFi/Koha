@@ -17,7 +17,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 4;
+use Test::More tests => 5;
 use Test::NoWarnings;
 use Test::Mojo;
 use Test::MockModule;
@@ -190,6 +190,105 @@ subtest 'Prevent overwriting an existing secret' => sub {
     $patron = $patron->get_from_storage;
     is( $patron->auth_method, 'two-factor',     'auth_method is unchanged' );
     is( $patron->secret,      $original_secret, 'secret is unchanged' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'email registration and verification' => sub {
+
+    plan tests => 34;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',              'enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
+
+    my $patron = $builder->build_object(
+        {
+            class => 'Koha::Patrons',
+            value => {
+                flags       => 20,
+                email       => 'to@example.org',
+                auth_method => 'password',
+                secret      => undef,
+            }
+        }
+    );
+    $patron->library->set(
+        {
+            branchemail      => 'from@example.org',
+            branchreturnpath => undef,
+            branchreplyto    => undef,
+        }
+    )->store;
+
+    my $session = C4::Auth::get_session('');
+    $session->param( 'ip',       '127.0.0.1' );
+    $session->param( 'lasttime', time() );
+    $session->flush;
+
+    my $post = sub {
+        my ( $url, $form ) = @_;
+        my $tx = $t->ua->build_tx( POST => $url, ( $form ? ( form => $form ) : () ) );
+        $tx->req->cookies( { name => 'CGISESSID', value => $session->id } );
+        $tx->req->env( { REMOTE_ADDR => $remote_address } );
+        return $t->request_ok($tx);
+    };
+
+    my $start  = '/api/v1/auth/two-factor/registration/email';
+    my $verify = '/api/v1/auth/two-factor/registration/email/verification';
+
+    # Not authenticated yet
+    $post->($start)->status_is(401);
+    $post->($verify)->status_is(401);
+
+    $session->param( 'number', $patron->borrowernumber );
+    $session->param( 'id',     $patron->userid );
+    $session->flush;
+
+    # Email fallback disabled
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 0 );
+    $post->($start)->status_is(403)->json_is( { error => 'email_fallback_disabled' } );
+    $post->( $verify, { pin_code => '123456' } )->status_is(403)->json_is( { error => 'email_fallback_disabled' } );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
+
+    # Nothing pending yet
+    $post->( $verify, { pin_code => '123456' } )->status_is(400)->json_is( { error => 'no_pending_registration' } );
+
+    # No email address
+    $patron->set( { email => undef, emailpro => undef, B_email => undef } )->store;
+    $post->($start)->status_is(400)->json_is( { error => 'no_email' } );
+    $patron->email('to@example.org')->store;
+
+    # Code sent, the secret is kept in the session only
+    $post->($start)->status_is(200);
+    $session = C4::Auth::get_session( $session->id );
+    my $secret32 = $session->param('pending-email-2FA-secret32');
+    ok( $secret32, 'Pending secret stored in the session' );
+    is( $patron->get_from_storage->auth_method, 'password', 'Not enabled before verification' );
+
+    # Wrong code
+    $post->( $verify, { pin_code => '000000' } )->status_is(400)->json_is( { error => 'Invalid pin' } );
+    is( $patron->get_from_storage->auth_method, 'password', 'Still not enabled' );
+
+    # Right code
+    my $pin_code = Koha::Auth::TwoFactorAuth->new( { patron => $patron, secret32 => $secret32 } )->code;
+    $post->( $verify, { pin_code => $pin_code } )->status_is(204);
+
+    $patron = $patron->get_from_storage;
+    is( $patron->auth_method,    'two-factor', 'auth_method is two-factor' );
+    is( $patron->decoded_secret, $secret32,    'The pending secret has been stored' );
+    $session = C4::Auth::get_session( $session->id );
+    is( $session->param('pending-email-2FA-secret32'), undef, 'Pending secret removed from the session' );
+    is(
+        Koha::Notice::Messages->search( { borrowernumber => $patron->borrowernumber, letter_code => '2FA_ENABLE' } )
+            ->count,
+        1, '2FA_ENABLE notice queued'
+    );
+
+    # 2FA already enabled - cannot register again
+    $post->($start)->status_is(401);
+    $post->( $verify, { pin_code => $pin_code } )->status_is(401);
 
     $schema->storage->txn_rollback;
 };
