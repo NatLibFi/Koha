@@ -117,6 +117,8 @@
                     <p>You must contact the library to reset your password</p>
                 [% END %]
             </div>
+        [% ELSIF too_many_otp_attempts %]
+            <div id="login_error"><strong>Error: </strong>Too many invalid two-factor codes. Please log in again.</div>
         [% ELSIF invalid_username_or_password %]
             <div id="login_error"><strong>Error: </strong>Invalid username or password</div>
         [% ELSIF is_anonymous_patron %]
@@ -319,7 +321,13 @@
                         $("#email_success").show().html(message);
                     },
                     error: function (data) {
-                        let error = data.responseJSON && data.responseJSON.error == "email_not_sent" ? _("Email not sent, please contact the Koha administrator") : _("Something wrong happened, please contact the Koha administrator");
+                        const code = data.responseJSON && data.responseJSON.error;
+                        let error =
+                            code == "email_not_sent"
+                                ? _("Email not sent, please contact the Koha administrator")
+                                : code == "too_many_requests"
+                                  ? _("A code was sent recently, please wait a moment before requesting another one.")
+                                  : _("Something wrong happened, please contact the Koha administrator");
                         $("#email_error").show().html(error);
                     },
                 });
@@ -344,7 +352,12 @@
                     },
                     error: function (data) {
                         const error = data.responseJSON && data.responseJSON.error;
-                        const message = error == "no_email" ? _("You do not have an email address defined.") : _("The code could not be sent by email, please contact the Koha administrator.");
+                        const message =
+                            error == "no_email"
+                                ? _("You do not have an email address defined.")
+                                : error == "too_many_requests"
+                                  ? _("A code was sent recently, please wait a moment before requesting another one.")
+                                  : _("The code could not be sent by email, please contact the Koha administrator.");
                         $("#errors").html(message).show();
                     },
                 });

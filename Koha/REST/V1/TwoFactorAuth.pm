@@ -47,6 +47,11 @@ sub send_otp_token {
         );
     }
 
+    my $session = $c->stash('koha.session');
+    if ( Koha::Auth::TwoFactorAuth->email_cooldown_remaining($session) ) {
+        return $c->render( status => 429, openapi => { error => 'too_many_requests' } );
+    }
+
     my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
 
     return try {
@@ -73,6 +78,7 @@ sub send_otp_token {
         my $message = C4::Letters::GetMessage($message_id);
 
         if ( $message->{status} eq 'sent' ) {
+            Koha::Auth::TwoFactorAuth->record_email_sent($session) if $session;
             return $c->render( status => 200, openapi => {} );
         } elsif ( $message->{status} eq 'failed' ) {
             return $c->render( status => 400, openapi => { error => 'email_not_sent' } );
@@ -187,6 +193,10 @@ sub email_registration {
     return $c->render( status => 400, openapi => { error => 'session_required' } )
         unless $session;
 
+    if ( Koha::Auth::TwoFactorAuth->email_cooldown_remaining($session) ) {
+        return $c->render( status => 429, openapi => { error => 'too_many_requests' } );
+    }
+
     my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
 
     return $c->render( status => 400, openapi => { error => 'no_email' } )
@@ -224,7 +234,7 @@ sub email_registration {
 
         # Only remember the secret once the code has been sent
         $session->param( 'pending-email-2FA-secret32', $secret32 );
-        $session->flush;
+        Koha::Auth::TwoFactorAuth->record_email_sent($session);
 
         return $c->render( status => 200, openapi => {} );
     } catch {

@@ -206,6 +206,7 @@ sub authenticate_api_request {
             if ( $status eq 'additional-auth-needed' ) {
                 $user        = Koha::Patrons->find( $session->param('number') );
                 $cookie_auth = 1;
+                $c->stash( 'koha.session' => $session );
             } elsif ( $status eq 'ok' ) {
                 Koha::Exceptions::Authentication->throw( error => 'Cannot request a new token.' );
             } else {

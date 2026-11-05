@@ -278,7 +278,7 @@ subtest 'checkauth() tests' => sub {
     };
 
     subtest 'Two-factor authentication' => sub {
-        plan tests => 18;
+        plan tests => 22;
 
         t::lib::Mocks::mock_preference( 'StaffLoginRestrictLibraryByIP', 0 );
 
@@ -365,6 +365,38 @@ subtest 'checkauth() tests' => sub {
             C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), 0,
             'Second auth no longer required if OTP token has been verified'
         );
+        logout($cgi);
+
+        # Too many wrong OTP tokens: a new login is required
+        ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
+        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), 1, 'Second auth required' );
+
+        my $otp_cgi = Test::MockObject->new();
+        $otp_cgi->mock(
+            'param',
+            sub {
+                my ( $self, $param ) = @_;
+                return unless defined $param;
+                return $param eq 'otp_token' ? 'wrong' : undef;
+            }
+        );
+        $otp_cgi->mock( 'request_method', sub { return 'POST' } );
+        $otp_cgi->mock( 'cookie',         sub { return $sessionID } );
+        $verified = 0;
+        my $max = Koha::Auth::TwoFactorAuth::MAX_FAILED_ATTEMPTS;
+        for ( 1 .. $max - 1 ) {
+            C4::Auth::checkauth( $otp_cgi, 0, undef, 'intranet', undef, undef, { do_not_print => 1 } );
+        }
+        is(
+            C4::Auth::get_session($sessionID)->param('2FA-failed-attempts'), $max - 1,
+            'Failed attempts are counted in the session'
+        );
+        my $former_sessionID = $sessionID;
+        my $template;
+        ( undef, undef, $sessionID, undef, $template ) =
+            C4::Auth::checkauth( $otp_cgi, 0, undef, 'intranet', undef, undef, { do_not_print => 1 } );
+        is( $template->{VARS}->{too_many_otp_attempts}, 1, 'Too many attempts reported' );
+        isnt( $sessionID, $former_sessionID, 'The session was discarded' );
         logout($cgi);
 
         t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced' );
