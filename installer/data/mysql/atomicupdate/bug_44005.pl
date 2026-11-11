@@ -11,11 +11,11 @@ return {
         # Existing behaviour is to offer the email fallback, so default to enabled
         $dbh->do(
             q{
-            INSERT IGNORE INTO systempreferences (variable, value, options, explanation, type)
-            VALUES ('TwoFactorAuthenticationEmailFallback', '1', NULL, NULL, 'YesNo')
+            INSERT IGNORE INTO systempreferences (variable, value)
+            VALUES ('TwoFactorAuthenticationEmailFallback', '1')
         }
         );
 
-        say $out "Added new system preference 'TwoFactorAuthenticationEmailFallback'";
+        say_success( $out, "Added new system preference 'TwoFactorAuthenticationEmailFallback'" );
     },
 };
