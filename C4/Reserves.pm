@@ -834,7 +834,8 @@ sub CheckReserves {
     my @SkipHoldTrapOnNotForLoanValue = split( '\|', C4::Context->preference('SkipHoldTrapOnNotForLoanValue') );
     return if grep { $_ eq $item->notforloan } @SkipHoldTrapOnNotForLoanValue;
 
-    unless ( $item->uses_closed_stack_requests ) {
+    my $item_holds_only = $item->uses_closed_stack_requests;
+    unless ($item_holds_only) {
         my $dont_trap = C4::Context->preference('TrapHoldsOnOrder') ? $item->notforloan > 0 : $item->notforloan;
         if ( !$dont_trap ) {
             my $effective_item_type = $item->effective_itemtype;
@@ -848,7 +849,10 @@ sub CheckReserves {
     }
 
     # Find this item in the reserves
-    my @reserves = _Findgroupreserve( $item->biblionumber, $item->itemnumber, $lookahead_days, $ignore_borrowers );
+    my @reserves = _Findgroupreserve(
+        $item->biblionumber, $item->itemnumber, $lookahead_days, $ignore_borrowers,
+        $item_holds_only
+    );
 
     # $priority and $highest are used to find the most important item
     # in the list returned by &_Findgroupreserve. (The lower $priority,
@@ -1939,7 +1943,7 @@ sub FixPriority {
 
 =head2 _Findgroupreserve
 
-  @results = &_Findgroupreserve($biblionumber, $itemnumber, $lookahead, $ignore_borrowers);
+  @results = &_Findgroupreserve($biblionumber, $itemnumber, $lookahead, $ignore_borrowers, $item_holds_only);
 
 Looks for a holds-queue based item-specific match first, then for a holds-queue title-level match, returning the
 first match found.  If neither, then we look for non-holds-queue based holds.
@@ -1957,14 +1961,26 @@ This routine with either return:
 
 All return values will respect any borrowernumbers passed as arrayref in $ignore_borrowers
 
+With C<$item_holds_only>, pending holds must have been placed for the
+specific item. Existing waiting, processing or transferred holds on that
+item are still returned.
+
 =cut
 
 sub _Findgroupreserve {
-    my ( $biblionumber, $itemnumber, $lookahead, $ignore_borrowers ) = @_;
+    my ( $biblionumber, $itemnumber, $lookahead, $ignore_borrowers, $item_holds_only ) = @_;
     my $dbh = C4::Context->dbh;
 
     my $skip_non_target_holds_query     = Koha::HoldGroup::skip_non_target_holds_query('sql');
     my $skip_non_target_holds_query_sql = $skip_non_target_holds_query ? " $skip_non_target_holds_query" : '';
+
+    # Apply this before the queue can return a single target and hide a direct hold.
+    my ( $item_hold_filter, @item_hold_params ) = $item_holds_only
+        ? (
+        "AND reserves.itemnumber = ? AND (reserves.item_level_hold = 1 OR reserves.found IN ('W', 'P', 'T'))",
+        $itemnumber
+        )
+        : ('');
 
     # check for targeted match form the holds queue
     my $hold_target_query = qq{
@@ -1992,11 +2008,12 @@ sub _Findgroupreserve {
         AND hold_fill_targets.itemnumber = ?
         AND reservedate <= DATE_ADD(NOW(),INTERVAL ? DAY)
         AND suspend = 0
+        $item_hold_filter
         $skip_non_target_holds_query_sql
         ORDER BY priority
     };
     my $sth = $dbh->prepare($hold_target_query);
-    $sth->execute( $itemnumber, $lookahead || 0 );
+    $sth->execute( $itemnumber, $lookahead || 0, @item_hold_params );
     my @results;
     if ( my $data = $sth->fetchrow_hashref ) {
         push( @results, $data )
@@ -2026,11 +2043,12 @@ sub _Findgroupreserve {
           AND (reserves.itemnumber IS NULL OR reserves.itemnumber = ?)
           AND reserves.reservedate <= DATE_ADD(NOW(),INTERVAL ? DAY)
           AND suspend = 0
+          $item_hold_filter
           $skip_non_target_holds_query_sql
           ORDER BY priority
     };
     $sth = $dbh->prepare($query);
-    $sth->execute( $biblionumber, $itemnumber, $lookahead || 0 );
+    $sth->execute( $biblionumber, $itemnumber, $lookahead || 0, @item_hold_params );
     @results = ();
     while ( my $data = $sth->fetchrow_hashref ) {
         push( @results, $data )
