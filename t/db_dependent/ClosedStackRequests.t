@@ -23,10 +23,13 @@ use Test::NoWarnings 'had_no_warnings';
 use Test::MockModule;
 use Storable qw( dclone );
 
+use C4::Circulation qw( AddIssue AddReturn );
+use C4::HoldsQueue  ();
 use C4::Reserves qw( AddReserve CheckReserves IsAvailableForItemLevelRequest ModReserveAffect SuspendAll );
 use Koha::Cache::Memory::Lite;
 use Koha::CirculationRules;
 use Koha::Database;
+use Koha::DateUtils qw( dt_from_string );
 use Koha::Holds;
 use Koha::Items;
 use Koha::BackgroundJobs;
@@ -381,6 +384,76 @@ subtest 'Item-level request and hold trapping policies' => sub {
         }
         $item->$field(0)->store;
     }
+};
+
+subtest 'Checking in a closed stack item does not fill an ordinary title hold' => sub {
+    my $borrower =
+        $builder->build_object( { class => 'Koha::Patrons', value => { branchcode => $library->branchcode } } );
+    for my $enabled ( 1, 0 ) {
+        t::lib::Mocks::mock_preference( 'EnableClosedStackRequests', $enabled );
+        my $closed   = new_item();
+        my $ordinary = new_item(
+            {
+                biblionumber    => $closed->biblionumber, biblioitemnumber => $closed->biblioitemnumber,
+                is_closed_stack => 0,
+            }
+        );
+        AddIssue( $borrower, $closed->barcode,   dt_from_string()->add( days => 7 ) );
+        AddIssue( $borrower, $ordinary->barcode, dt_from_string()->add( days => 7 ) );
+        my $title_hold = new_hold( $closed, { itemnumber => undef, item_level_hold => 0 } );
+
+        my ( $returned, $messages ) = AddReturn( $closed->barcode, $library->branchcode );
+        ok( $returned && $messages->{WasReturned}, "Checked-out flagged item is returned, enabled=$enabled" );
+        is(
+            $messages->{ResFound}{reserve_id}, $enabled ? undef : $title_hold->id,
+            "Checked-in flagged item only traps a title hold when the feature is disabled, enabled=$enabled"
+        );
+        is( $title_hold->get_from_storage->found,      undef, 'The hold is still pending' );
+        is( $title_hold->get_from_storage->itemnumber, undef, 'The hold is still for a title' );
+
+        ( $returned, $messages ) = AddReturn( $ordinary->barcode, $library->branchcode );
+        ok( $returned && $messages->{WasReturned}, "Checked-out ordinary item is returned, enabled=$enabled" );
+        is( $messages->{ResFound}{reserve_id}, $title_hold->id, 'The ordinary item is offered for the title hold' );
+    }
+};
+
+subtest 'A queue target cannot take a closed stack item away from its direct request' => sub {
+    t::lib::Mocks::mock_preference( 'EnableClosedStackRequests', 1 );
+    t::lib::Mocks::mock_preference( 'ReservesNeedReturns',       1 );
+
+    my $item       = new_item( { notforloan => 1 } );
+    my $title_hold = new_hold( $item, { itemnumber => undef, item_level_hold => 0 } );
+    C4::HoldsQueue::AddToHoldTargetMap(
+        {
+            $item->id => {
+                borrowernumber => $title_hold->borrowernumber, biblionumber => $item->biblionumber,
+                holdingbranch  => $item->holdingbranch, item_level => 0, reserve_id => $title_hold->id,
+            },
+        }
+    );
+    my ($status) = CheckReserves($item);
+    is( $status, '', 'An unfilled title hold is ineligible even when targeted by the queue' );
+    ok( $item->is_available_for_closed_stack_request, 'The item is available for a direct closed stack request' );
+
+    my $requester =
+        $builder->build_object( { class => 'Koha::Patrons', value => { branchcode => $library->branchcode } } );
+    my $direct_id = AddReserve(
+        {
+            branchcode => $library->branchcode, borrowernumber => $requester->id, biblionumber => $item->biblionumber,
+            itemnumber => $item->id,            priority       => 2,
+        }
+    );
+    my ( undef, $messages ) = AddReturn( $item->barcode, $library->branchcode );
+    is( $messages->{ResFound}{reserve_id}, $direct_id, 'Scanning the retrieved item finds the direct request' );
+    ok( ModReserveAffect( $item->id, $requester->id, 0, $direct_id ), 'The direct request can be filled' );
+    is( Koha::Holds->find($direct_id)->found, 'W',   'The direct request becomes waiting' );
+    is( $title_hold->get_from_storage->found, undef, 'The ordinary title hold stays pending' );
+
+    my $waiting_item = new_item();
+    my $waiting_hold = new_hold( $waiting_item, { item_level_hold => 0, found => 'W', priority => 0 } );
+    my ( $waiting_status, $matched_hold ) = CheckReserves($waiting_item);
+    is( $waiting_status,             'Waiting',         'A hold already waiting on this item remains recognized' );
+    is( $matched_hold->{reserve_id}, $waiting_hold->id, 'The existing allocation is preserved' );
 };
 
 subtest 'Queued batch edits use the execution preference without changing the payload' => sub {
