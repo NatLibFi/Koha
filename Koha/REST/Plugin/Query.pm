@@ -783,6 +783,9 @@ sub _parse_dbic_query {
                     my $columns_info = $ko->_result->result_source->columns_info;
                     if ( exists $columns_info->{$col} ) {
                         $value = $ko->_recursive_fixup( $col, $value, $columns_info->{$col} );
+                        # Root columns can also occur in tables added by joins.
+                        $k = $result_set->_resultset->current_source_alias . ".$k"
+                            unless $k =~ /\./;
                     }
                 }
             }

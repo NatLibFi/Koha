@@ -752,7 +752,7 @@ subtest '/merge_q_params' => sub {
                 "-not_bool" => "suggester.lost",
                 "-or"       => [
                     {
-                        "datecreated" => {
+                        "me.datecreated" => {
                             "!=" => [
                                 "2024-01-01",
                                 "2024-06-15",
@@ -778,7 +778,7 @@ subtest '_parse_dbic_query datetime fixup' => sub {
     $t->get_ok( '/merge_q_params_datetime' => json =>
             { q => { '-and' => [ { timestamp => { '>=' => '2026-08-01T00:00:00Z' }, module => 'MEMBERS' } ] } } )
         ->status_is(200)
-        ->json_is( '' => { '-and' => [ { timestamp => { '>=' => '2026-08-01 00:00:00' }, module => 'MEMBERS' } ] } );
+        ->json_is( '' => { '-and' => [ { 'me.timestamp' => { '>=' => '2026-08-01 00:00:00' }, 'me.module' => 'MEMBERS' } ] } );
 
     # Test 2: datetime range (>= and <=) inside -and
     $t->get_ok(
@@ -788,7 +788,7 @@ subtest '_parse_dbic_query datetime fixup' => sub {
         )
         ->status_is(200)
         ->json_is(
-        '' => { '-and' => [ { timestamp => { '>=' => '2026-08-01 00:00:00', '<=' => '2026-08-05 23:59:59' } } ] } );
+        '' => { '-and' => [ { 'me.timestamp' => { '>=' => '2026-08-01 00:00:00', '<=' => '2026-08-05 23:59:59' } } ] } );
 
     # Test 3: datetime inside -or
     $t->get_ok(
@@ -803,8 +803,8 @@ subtest '_parse_dbic_query datetime fixup' => sub {
     )->status_is(200)->json_is(
         '' => {
             '-or' => [
-                { timestamp => { '>=' => '2026-08-01 00:00:00' } },
-                { timestamp => { '<=' => '2026-07-01 00:00:00' } },
+                { 'me.timestamp' => { '>=' => '2026-08-01 00:00:00' } },
+                { 'me.timestamp' => { '<=' => '2026-07-01 00:00:00' } },
             ]
         }
     );
@@ -817,7 +817,7 @@ subtest '_parse_dbic_query datetime fixup' => sub {
         )
         ->status_is(200)
         ->json_is(
-        '' => { '-and' => [ { timestamp => { '-between' => [ '2026-08-01 00:00:00', '2026-08-05 23:59:59' ] } } ] } );
+        '' => { '-and' => [ { 'me.timestamp' => { '-between' => [ '2026-08-01 00:00:00', '2026-08-05 23:59:59' ] } } ] } );
 
     # Test 5: nested -and inside -or
     $t->get_ok(
@@ -832,8 +832,8 @@ subtest '_parse_dbic_query datetime fixup' => sub {
     )->status_is(200)->json_is(
         '' => {
             '-or' => [
-                { '-and' => [ { timestamp => { '>=' => '2026-08-01 00:00:00' } } ] },
-                { '-and' => [ { timestamp => { '<=' => '2026-07-01 00:00:00' } } ] },
+                { '-and' => [ { 'me.timestamp' => { '>=' => '2026-08-01 00:00:00' } } ] },
+                { '-and' => [ { 'me.timestamp' => { '<=' => '2026-07-01 00:00:00' } } ] },
             ]
         }
     );
@@ -848,7 +848,7 @@ subtest '_parse_dbic_query datetime fixup' => sub {
     $t->get_ok( '/merge_q_params_datetime' => json =>
             { q => { '-and' => [ { module => 'CRONJOBS', action => { '-in' => [ 'ADD', 'MODIFY' ] } } ] } } )
         ->status_is(200)
-        ->json_is( '' => { '-and' => [ { module => 'CRONJOBS', action => { '-in' => [ 'ADD', 'MODIFY' ] } } ] } );
+        ->json_is( '' => { '-and' => [ { 'me.module' => 'CRONJOBS', 'me.action' => { '-in' => [ 'ADD', 'MODIFY' ] } } ] } );
 };
 
 subtest '_parse_dbic_query timezone fixup' => sub {
@@ -864,14 +864,14 @@ subtest '_parse_dbic_query timezone fixup' => sub {
     $t->get_ok( '/merge_q_params_datetime' => json =>
             { q => { '-and' => [ { timestamp => { '>=' => '2026-08-01T00:00:00+00:00' }, module => 'MEMBERS' } ] } } )
         ->status_is(200)
-        ->json_is( '' => { '-and' => [ { timestamp => { '>=' => '2026-08-01 00:00:00' }, module => 'MEMBERS' } ] } );
+        ->json_is( '' => { '-and' => [ { 'me.timestamp' => { '>=' => '2026-08-01 00:00:00' }, 'me.module' => 'MEMBERS' } ] } );
 
     # Test 2: datetime with -05:00 timezone offset inside -and
     # 2026-08-01T12:00:00-05:00 = 2026-08-01T17:00:00Z (UTC-5 to UTC)
     $t->get_ok( '/merge_q_params_datetime' => json =>
             { q => { '-and' => [ { timestamp => { '<=' => '2026-08-01T12:00:00-05:00' }, module => 'MEMBERS' } ] } } )
         ->status_is(200)
-        ->json_is( '' => { '-and' => [ { timestamp => { '<=' => '2026-08-01 17:00:00' }, module => 'MEMBERS' } ] } );
+        ->json_is( '' => { '-and' => [ { 'me.timestamp' => { '<=' => '2026-08-01 17:00:00' }, 'me.module' => 'MEMBERS' } ] } );
 
     # Test 3: datetime with +05:30 timezone offset inside -or
     # 2026-08-01T00:00:00+05:30 = 2026-07-31T18:30:00Z (UTC+5:30 to UTC)
@@ -887,8 +887,8 @@ subtest '_parse_dbic_query timezone fixup' => sub {
     )->status_is(200)->json_is(
         '' => {
             '-or' => [
-                { timestamp => { '>=' => '2026-07-31 18:30:00' } },
-                { timestamp => { '<=' => '2026-07-01 03:00:00' } },
+                { 'me.timestamp' => { '>=' => '2026-07-31 18:30:00' } },
+                { 'me.timestamp' => { '<=' => '2026-07-01 03:00:00' } },
             ]
         }
     );
@@ -904,7 +904,7 @@ subtest '_parse_dbic_query timezone fixup' => sub {
         )
         ->status_is(200)
         ->json_is(
-        '' => { '-and' => [ { timestamp => { '-between' => [ '2026-08-01 00:00:00', '2026-08-05 23:59:59' ] } } ] } );
+        '' => { '-and' => [ { 'me.timestamp' => { '-between' => [ '2026-08-01 00:00:00', '2026-08-05 23:59:59' ] } } ] } );
 
     # Test 5: datetime with mixed timezone formats (Z and offset)
     $t->get_ok(
@@ -916,7 +916,7 @@ subtest '_parse_dbic_query timezone fixup' => sub {
         )
         ->status_is(200)
         ->json_is(
-        '' => { '-and' => [ { timestamp => { '>=' => '2026-08-01 00:00:00', '<=' => '2026-08-05 23:59:59' } } ] } );
+        '' => { '-and' => [ { 'me.timestamp' => { '>=' => '2026-08-01 00:00:00', '<=' => '2026-08-05 23:59:59' } } ] } );
 
     # Test 6: datetime with me. prefix and timezone offset
     # 2026-08-01T00:00:00-10:00 = 2026-08-01T10:00:00Z
@@ -937,12 +937,12 @@ subtest '_parse_dbic_query boolean fixup' => sub {
     $t->get_ok(
         '/merge_q_params_patrons' => json => { q => { '-and' => [ { patron_card_lost => 1, library_id => 'MPL' } ] } } )
         ->status_is(200)
-        ->json_is( '' => { '-and' => [ { lost => 1, branchcode => 'MPL' } ] } );
+        ->json_is( '' => { '-and' => [ { 'me.lost' => 1, 'me.branchcode' => 'MPL' } ] } );
 
     # Test 2: boolean false inside -and
     $t->get_ok( '/merge_q_params_patrons' => json => { q => { '-and' => [ { patron_card_lost => 0 } ] } } )
         ->status_is(200)
-        ->json_is( '' => { '-and' => [ { lost => 0 } ] } );
+        ->json_is( '' => { '-and' => [ { 'me.lost' => 0 } ] } );
 
     # Test 3: boolean inside -or
     $t->get_ok(
@@ -957,8 +957,8 @@ subtest '_parse_dbic_query boolean fixup' => sub {
     )->status_is(200)->json_is(
         '' => {
             '-or' => [
-                { lost          => 1 },
-                { gonenoaddress => 1 },
+                { 'me.lost'          => 1 },
+                { 'me.gonenoaddress' => 1 },
             ]
         }
     );
@@ -976,8 +976,8 @@ subtest '_parse_dbic_query boolean fixup' => sub {
     )->status_is(200)->json_is(
         '' => {
             '-or' => [
-                { '-and' => [ { lost          => 1, branchcode => 'MPL' } ] },
-                { '-and' => [ { gonenoaddress => 1, branchcode => 'CPL' } ] },
+                { '-and' => [ { 'me.lost'          => 1, 'me.branchcode' => 'MPL' } ] },
+                { '-and' => [ { 'me.gonenoaddress' => 1, 'me.branchcode' => 'CPL' } ] },
             ]
         }
     );
