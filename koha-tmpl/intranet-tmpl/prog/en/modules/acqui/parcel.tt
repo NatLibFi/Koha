@@ -689,6 +689,7 @@
                 orderable: false,
             });
 
+            [% UNLESS invoiceclosedate %]
             var pending_orders_table = $("#pending_orders").kohaTable(options, table_settings, 1, { "basket.vendor_id": vendor_id });
 
             var api = pending_orders_table.api();
@@ -709,6 +710,7 @@
                     }
                 });
             });
+            [% END %]
 
             $("#dataPreview").on("hidden.bs.modal", function () {
                 $("#dataPreviewLabel").html("");
