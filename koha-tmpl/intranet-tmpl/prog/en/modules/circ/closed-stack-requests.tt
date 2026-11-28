@@ -265,7 +265,6 @@
                 var table_settings = [% TablesSettings.GetTableSettings('circ', 'holds', 'closed-stack-requests', 'json') | $raw %];
                 $('#holdst, #printed_slip_holds').each(function (i, el) {
                     const holdst = $(el).kohaTable({
-                        "sPaginationType": "full_numbers",
                         autoWidth: false,
                     }, table_settings, true, {}, filters_options);
                 });
