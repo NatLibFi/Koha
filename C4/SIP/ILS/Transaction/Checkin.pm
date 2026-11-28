@@ -251,12 +251,11 @@ sub patron_id {
     return $self->{patron}->id;
 }
 
-=head1 _get_sort_bin
+=head2 _get_sort_bin
 
-Takes a Koha::Item object and the return branch branchcode as arguments.
-
-Uses the contents of the SIP2SortBinMapping syspref to determine the sort_bin
-value that should be returned for an item checked in via SIP2.
+Takes a Koha::Item object, the return branchcode, and the SIP2 account
+configuration. Uses the account's sort bin mappings when present and
+otherwise reads the SIP2SortBinMapping system preference.
 
 The mapping should be:
 
@@ -301,7 +300,8 @@ sub _get_sort_bin {
 
     # Mapping in SIP config takes precedence over syspref
     if ( my $mapping = $account->{sort_bin_mapping} ) {
-        @lines = map { $_->{mapping} } @$mapping;
+        my @mappings = ref($mapping) eq 'ARRAY' ? @$mapping : ($mapping);
+        @lines = map { $_->{mapping} } @mappings;
     } else {
 
         # Get the mapping and split on newlines
