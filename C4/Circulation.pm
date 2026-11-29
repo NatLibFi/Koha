@@ -3557,9 +3557,11 @@ sub CanBookBeRenewed {
                         next;
                     }
                 }
+                my $pickup_library = Koha::Libraries->find( $possible_hold->{branchcode} );
                 foreach my $other_item (@other_items) {
                     next if defined $matched_items{ $other_item->itemnumber };
                     next if $other_item->holds->filter_by_found->count;
+                    next unless $other_item->can_be_transferred( { to => $pickup_library } );
                     next unless IsAvailableForItemLevelRequest( $other_item, $patron_with_reserve, undef );
                     next
                         unless CanItemBeReserved(
