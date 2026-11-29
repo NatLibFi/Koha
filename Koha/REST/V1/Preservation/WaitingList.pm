@@ -135,12 +135,10 @@ sub remove_item {
 
         my $not_for_loan_waiting_list_in = C4::Context->preference('PreservationNotForLoanWaitingListIn');
         if ( $item->notforloan ne $not_for_loan_waiting_list_in ) {
-            unless ($item) {
-                return $c->render(
-                    status  => 404,
-                    openapi => { error => "Item not in waiting list found" }
-                );
-            }
+            return $c->render(
+                status  => 404,
+                openapi => { error => "Item not in waiting list found" }
+            );
         }
 
         $item->notforloan(0)->store;
