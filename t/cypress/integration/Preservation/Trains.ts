@@ -677,6 +677,20 @@ describe("Trains", () => {
             "POST",
             "/api/v1/preservation/trains/" + train.train_id + "/items/batch",
             req => {
+                expect(req.body).to.have.length(2);
+                req.body.forEach((item, index) => {
+                    expect(item.item_id).to.equal(index + 1);
+                    expect(
+                        item.attributes
+                            .filter(a => a.processing_attribute_id === 3)
+                            .map(a => a.value)
+                    ).to.deep.equal(["43cm", "44cm"]);
+                    expect(
+                        item.attributes.find(
+                            a => a.processing_attribute_id === 2
+                        ).value
+                    ).to.equal(get_items()[index].biblio.title);
+                });
                 req.reply({
                     statusCode: 201,
                     body: req.body,
@@ -692,6 +706,16 @@ describe("Trains", () => {
             },
         ]);
         cy.get("#confirmation").contains("Save").click();
+        cy.get("#attribute_2").type("42cm");
+        cy.get("#attribute_2").closest("li").contains("Add").click();
+        cy.get("#trains_add_items li.attribute").should("have.length", 4);
+        cy.get("#attribute_2").should("have.value", "42cm");
+        cy.get("#attribute_3").should("have.value", "").type("43cm");
+        cy.get("#attribute_2").closest("li").contains("Remove").click();
+        cy.get("#trains_add_items li.attribute").should("have.length", 3);
+        cy.get("#attribute_2").should("have.value", "43cm");
+        cy.get("#attribute_2").closest("li").contains("Add").click();
+        cy.get("#attribute_3").should("have.value", "").type("44cm");
         train.items = get_train_items().filter(
             train_item => train_item.item_id == 1 || train_item.item_id == 2
         );
