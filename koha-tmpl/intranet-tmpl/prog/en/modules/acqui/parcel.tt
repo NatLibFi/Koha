@@ -689,28 +689,28 @@
                 orderable: false,
             });
 
-            [% UNLESS invoiceclosedate %]
-            var pending_orders_table = $("#pending_orders").kohaTable(options, table_settings, 1, { "basket.vendor_id": vendor_id });
+            if ($("#pending_orders").length) {
+                var pending_orders_table = $("#pending_orders").kohaTable(options, table_settings, 1, { "basket.vendor_id": vendor_id });
 
-            var api = pending_orders_table.api();
-            api.on("draw", function () {
-                api.rows().every(function () {
-                    var row = this;
-                    var data = row.data();
-                    $(".selOrder", row.node()).on("click", function (event) {
-                        if ($(this).prop("checked")) {
-                            selected_rows[data.order_id] = data;
-                        } else {
-                            delete selected_rows[data.order_id];
+                var api = pending_orders_table.api();
+                api.on("draw", function () {
+                    api.rows().every(function () {
+                        var row = this;
+                        var data = row.data();
+                        $(".selOrder", row.node()).on("click", function (event) {
+                            if ($(this).prop("checked")) {
+                                selected_rows[data.order_id] = data;
+                            } else {
+                                delete selected_rows[data.order_id];
+                            }
+                            $("#select_multiple").html(PENDING_MULTI_SELECTION.format(Object.keys(selected_rows).length));
+                        });
+                        if (selected_rows[data.order_id]) {
+                            $(".selOrder", row.node()).prop("checked", true);
                         }
-                        $("#select_multiple").html(PENDING_MULTI_SELECTION.format(Object.keys(selected_rows).length));
                     });
-                    if (selected_rows[data.order_id]) {
-                        $(".selOrder", row.node()).prop("checked", true);
-                    }
                 });
-            });
-            [% END %]
+            }
 
             $("#dataPreview").on("hidden.bs.modal", function () {
                 $("#dataPreviewLabel").html("");
