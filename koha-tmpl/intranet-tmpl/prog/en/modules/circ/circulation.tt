@@ -1121,7 +1121,7 @@
 </div>
 <!-- /#barcodeSubmittedModal -->
 
-[% IF waiting_holds.count && waiting_holds.count > 0 %]
+[% IF waiting_holds.size %]
     <div id="circ-warnwaitingholds-modal" class="modal audio-alert-action block">
         <div class="modal-dialog">
             <div class="modal-content">
