@@ -107,6 +107,10 @@ function display_pickup_location(state) {
 
 /* global __ borrowernumber SuspendHoldsIntranet updateTabCount */
 $(document).ready(function () {
+    if (!$("#holds-table").length) {
+        return;
+    }
+
     window.coded_values = {
         library: new Map(all_libraries.map(l => [l.branchname, l.branchcode])),
     };
