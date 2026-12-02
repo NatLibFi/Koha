@@ -319,6 +319,13 @@ tbody tr.active td {
     padding: 5px 0;
 }
 
+#frameworks-menu {
+    max-height: 50vh;
+    max-height: 50dvh;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+}
+
 .toolbar-tabs-container {
     flex-basis: 100%;
     margin-top: .5em;
