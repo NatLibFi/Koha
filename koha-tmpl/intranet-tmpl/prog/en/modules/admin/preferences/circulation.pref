@@ -593,7 +593,7 @@ Circulation:
                   close: "shorten the loan period and set the checkout to be due at the library's close time."
                   ignore: "do not consider the library's opening hours."
         -
-            - Only allow patrons or staff to renew items if patron has less than
+            - Only allow patrons or staff to renew items if patron owes at most
             - pref: FineNoRenewals
               class: currency
             - '[% local_currency %] in charges (leave blank to disable).'

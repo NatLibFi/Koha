@@ -3492,7 +3492,7 @@ sub CanBookBeRenewed {
             || ( $issue->is_overdue and $overduesblockrenewing eq 'blockitem' ) )
         {
             return ( 0, 'overdue' );
-        } elsif ( $finesblockrenewing && $amountoutstanding_for_renewal > $finesblockrenewing ) {
+        } elsif ( looks_like_number($finesblockrenewing) && $amountoutstanding_for_renewal > $finesblockrenewing ) {
 
             # For an automatic renewal FineNoRenewalsBlockAutoRenew decides, and
             # _CanBookBeAutoRenewed has already refused it when that is set to block
@@ -5343,7 +5343,7 @@ sub _CanBookBeAutoRenewed {
             C4::Context->preference("FineNoRenewalsIncludeCredits")
             ? $account->balance
             : $account->non_issues_charges;
-        if ( $amountoutstanding and $amountoutstanding > $fine_no_renewals ) {
+        if ( $amountoutstanding && looks_like_number($fine_no_renewals) && $amountoutstanding > $fine_no_renewals ) {
             return "auto_too_much_owing";
         }
     }
