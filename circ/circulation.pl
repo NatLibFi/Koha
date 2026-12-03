@@ -712,13 +712,11 @@ if ($patron) {
 
     my $patron_charge_limits = $patron->is_patron_inside_charge_limits();
     if ( $patron_charge_limits->{noissuescharge}->{charge} > 0 ) {
-        my $noissuescharge =
-            $patron_charge_limits->{noissuescharge}->{limit} || 5;    # FIXME If noissuescharge == 0 then 5, why??
         $noissues ||= ( not C4::Context->preference("AllowFineOverride")
                 and $patron_charge_limits->{noissuescharge}->{overlimit} );
         $template->param(
             charges       => 1,
-            chargesamount => $patron_charge_limits->{noissuescharge}->{charge},
+            checkout_debt => $patron_charge_limits->{noissuescharge},
         );
     }
 
