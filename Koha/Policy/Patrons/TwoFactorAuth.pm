@@ -19,7 +19,12 @@ package Koha::Policy::Patrons::TwoFactorAuth;
 
 use Modern::Perl;
 
+use List::Util qw( first );
+
 use C4::Context;
+
+# What can be required to log in, from the most lenient to the strictest
+my @REQUIREMENTS = qw( disabled enabled enforced );
 
 =head1 NAME
 
@@ -59,7 +64,8 @@ Returns true if two-factor authentication is enabled for at least some staff mem
 =cut
 
 sub is_enabled {
-    return C4::Context->preference('TwoFactorAuthentication') ne 'disabled';
+    return C4::Context->preference('TwoFactorAuthentication') ne 'disabled'
+        || C4::Context->preference('TwoFactorAuthenticationAsSuperlibrarian') ne 'inherit';
 }
 
 =head2 Instance methods
@@ -69,13 +75,18 @@ sub is_enabled {
     my $requirement = $policy->requirement;
 
 Returns what is required from the patron: I<disabled>, I<enabled> (it is up to the patron)
-or I<enforced>.
+or I<enforced>. For a superlibrarian it is the stricter of the two system preferences.
 
 =cut
 
 sub requirement {
     my ($self) = @_;
-    return C4::Context->preference('TwoFactorAuthentication');
+
+    my %preferences = ( C4::Context->preference('TwoFactorAuthentication') => 1 );
+    $preferences{ C4::Context->preference('TwoFactorAuthenticationAsSuperlibrarian') } = 1
+        if $self->{patron}->is_superlibrarian;
+
+    return ( first { $preferences{$_} } reverse @REQUIREMENTS ) // 'enabled';
 }
 
 =head3 next_step
