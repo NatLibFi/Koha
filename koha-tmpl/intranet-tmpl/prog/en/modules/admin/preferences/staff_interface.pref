@@ -215,6 +215,13 @@ Staff interface:
                   "disabled": "Don't enable"
             - two-factor authentication (2FA) for staff members.
         -
+            - For superlibrarians, two-factor authentication (2FA) is
+            - pref: TwoFactorAuthenticationAsSuperlibrarian
+              choices:
+                  "inherit": the same as for other staff members
+                  "enforced": enforced
+            - "(<a href='/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=TwoFactorAuthentication'>TwoFactorAuthentication</a> above, for all staff members, takes priority if it is stricter)."
+        -
             - pref: TwoFactorAuthenticationEmailFallback
               choices:
                   1: Allow
