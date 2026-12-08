@@ -2126,8 +2126,6 @@ sub checkpw {
     my $shib       = C4::Context->config('useshibboleth') && shib_ok();
     my $shib_login = $shib ? get_login_shib() : undef;
 
-    my $anonymous_patron = C4::Context->preference('AnonymousPatron');
-
     my @return;
     my $check_internal_as_fallback = 0;
     my $passwd_ok                  = 0;
@@ -2201,19 +2199,12 @@ sub checkpw {
         push @return, $patron if $check_internal_as_fallback;    # We pass back the patron if authentication fails
     }
 
-    if ($patron) {
-        if ( $patron->account_locked ) {
-            @return = ();
-        } elsif ($passwd_ok) {
-            $patron->update( { login_attempts => 0 } );
-            if ( defined($anonymous_patron) && ( $patron->borrowernumber eq $anonymous_patron ) ) {
-                @return = ( -3, $patron );
-            } elsif ( $patron->password_expired ) {
-                @return = ( -2, $patron );
-            }
-        } else {
-            $patron->update( { login_attempts => $patron->login_attempts + 1 } );
-        }
+    if ( $patron && $passwd_ok ) {
+        @return = _check_account( $patron, @return );
+    } elsif ( $patron && $patron->account_locked ) {
+        @return = ();
+    } elsif ($patron) {
+        $patron->update( { login_attempts => $patron->login_attempts + 1 } );
     }
 
     # Optionally log success or failure
@@ -2224,6 +2215,28 @@ sub checkpw {
     }
 
     return @return;
+}
+
+=head2 _check_account
+
+  my @return = _check_account( $patron, @success );
+
+Called when somebody has proved who they are. Returns what L</checkpw> returns: C<@success> if they can log
+in, C<( -3, $patron )> for the anonymous patron, C<( -2, $patron )> if the password has expired and nothing
+if the account is locked.
+
+=cut
+
+sub _check_account {
+    my ( $patron, @success ) = @_;
+
+    return if $patron->account_locked;
+
+    $patron->update( { login_attempts => 0 } );
+
+    return ( -3, $patron ) if $patron->is_anonymous;
+    return ( -2, $patron ) if $patron->password_expired;
+    return @success;
 }
 
 =head2 checkpw_internal
