@@ -32,7 +32,10 @@ return {
                     `borrowernumber` int(11) NOT NULL COMMENT 'foreign key to borrowers.borrowernumber',
                     `credential_id` varbinary(1024) NOT NULL COMMENT 'WebAuthn credential identifier',
                     `public_key` varbinary(1024) NOT NULL COMMENT 'COSE public key for the credential',
+                    `rp_id` varchar(255) NOT NULL COMMENT 'host name of the staff interface the credential was created for',
                     `sign_count` int(10) unsigned NOT NULL DEFAULT 0 COMMENT 'signature counter for replay detection',
+                    `backup_eligible` tinyint(1) NOT NULL COMMENT 'can the credential be copied to other devices',
+                    `passwordless` tinyint(1) NOT NULL DEFAULT 0 COMMENT 'can the credential be used to log in without a password',
                     `transports` varchar(255) DEFAULT NULL COMMENT 'comma-separated list of authenticator transports',
                     `nickname` varchar(255) DEFAULT NULL COMMENT 'user-assigned name for the credential',
                     `created_date` timestamp NOT NULL DEFAULT current_timestamp() COMMENT 'date and time the credential was registered',
@@ -48,6 +51,24 @@ return {
             say_success( $out, "Created table 'webauthn_credentials'" );
         } else {
             say_info( $out, "Table 'webauthn_credentials' already exists!" );
+        }
+
+        # Create webauthn_challenges table
+        if ( !TableExists('webauthn_challenges') ) {
+            $dbh->do(
+                q{
+                CREATE TABLE `webauthn_challenges` (
+                    `challenge` varchar(43) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'random value the authenticator has to sign',
+                    `session_id` varchar(32) NOT NULL COMMENT 'session the challenge was created for',
+                    `expires` int(10) unsigned NOT NULL COMMENT 'expiration time in seconds',
+                    PRIMARY KEY (`challenge`),
+                    KEY `expires` (`expires`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            }
+            );
+            say_success( $out, "Created table 'webauthn_challenges'" );
+        } else {
+            say_info( $out, "Table 'webauthn_challenges' already exists!" );
         }
     },
 };
