@@ -43,11 +43,17 @@
     <div class="alert alert-info">For security reasons, please <a href="/cgi-bin/koha/members/two_factor_auth.pl?logout.x=1">log in again</a> before you add another way to log in.</div>
 [% END %]
 
-[%# Adds a passkey or security key with js/webauthn.js, then goes to next_page. A message is shown before. %]
+[%# Adds a passkey or security key with js/webauthn.js, then goes to next_page. A message is shown before. Needs the policy of the patron. %]
 [% BLOCK add_key_form %]
     <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
     <div id="webauthn_login_again" role="alert" hidden>[% PROCESS login_again %]</div>
-    <p>Confirm your login with your phone, your computer or a security key.</p>
+    [% IF !policy.is_met_by('passkey') %]
+        <p>You need a hardware security key to log in. A passkey on a phone or computer is not enough.</p>
+    [% ELSIF !policy.is_met_by('otp') %]
+        <p>You need your phone, your computer or a security key to confirm your login. A code is not enough.</p>
+    [% ELSE %]
+        <p>Confirm your login with your phone, your computer or a security key.</p>
+    [% END %]
     <p>
         <label for="webauthn_nickname">Name:</label>
         <input type="text" id="webauthn_nickname" maxlength="255" />

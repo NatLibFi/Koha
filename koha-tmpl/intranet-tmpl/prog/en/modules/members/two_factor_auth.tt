@@ -106,7 +106,7 @@
                         <li>Instruct them to visit <em>Your account → Two-factor authentication</em> to set it up</li>
                     </ul>
                 </div>
-            [% ELSIF patron.two_factor_policy.requirement == 'enforced' %]
+            [% ELSIF policy.requirement != 'enabled' %]
                 <div>Two-factor authentication is mandatory to login. If you do not enable now it will be asked at your next login.</div>
             [% END %]
         </div>

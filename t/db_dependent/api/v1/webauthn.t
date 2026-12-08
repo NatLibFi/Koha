@@ -19,7 +19,7 @@ use Modern::Perl;
 
 use Test::Exception;
 use Test::Mojo;
-use Test::More tests => 8;
+use Test::More tests => 9;
 
 use Test::NoWarnings;
 
@@ -204,6 +204,29 @@ subtest 'Another key' => sub {
     throws_ok { Koha::REST::V1::Auth::WebAuthn::_add_credential( $credential, undef ) }
     'Koha::Exceptions::WebAuthn::NotAllowed',
         'Another login has added the first key in the meantime';
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'A hardware key is required' => sub {
+
+    plan tests => 12;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced_security_key' );
+
+    my $patron     = build_staff_member( {} );
+    my $session_id = log_in( $patron, { 'waiting-for-2FA-setup' => 1 } );
+    post( $session_id, $OPTIONS )->json_is( '/hints' => ['security-key'], 'The browser suggests one' );
+    $logger->clear;
+    add_key( $session_id, t::lib::Mocks::Authenticator->new( { transports => ['internal'] } ) )
+        ->status_is(403)
+        ->json_is( '/error_code' => 'not_allowed' );
+    $logger->warn_like( qr/Key not added: .*NotAllowed/, 'The log tells the reason' );
+    add_key( $session_id, t::lib::Mocks::Authenticator->new )->status_is(204);
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
 
     $schema->storage->txn_rollback;
 };

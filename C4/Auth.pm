@@ -948,11 +948,12 @@ sub checkauth {
             && ( $otp_token || $webauthn_response ) )
         {
             my $patron = Koha::Patrons->find( { userid => $userid } );
+            my $policy = $patron->two_factor_policy( { used_method => $session->param('2FA-method') } );
             my $used_method;
             if ($webauthn_response) {
-                my $credential = _verify_webauthn_response( $patron, $session, $webauthn_response );
+                my $credential = _verify_webauthn_response( $policy, $session, $webauthn_response );
                 $used_method = $credential->method if $credential;
-            } elsif ( $patron->two_factor_policy->accepts_code ) {
+            } elsif ( $policy->accepts_code ) {
                 my $auth = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
                 $used_method = 'otp' if $auth->verify($otp_token);
                 $auth->clear;
@@ -960,11 +961,8 @@ sub checkauth {
 
             if ($used_method) {
 
-                # The second factor is correct, the user is fully logged in!
-                $auth_state = 'completed';
-                $session->param( '2FA-method',            $used_method );
-                $session->param( 'waiting-for-2FA',       0 );
-                $session->param( 'waiting-for-2FA-setup', 0 );
+                # The second factor is correct, the user is fully logged in unless a stronger one is required
+                $auth_state = _next_auth_state( $patron, $session, $used_method );
 
                 # This is an ugly trick to pass the test
                 # $query->param('koha_login_context') && ( $q_userid ne $userid )
@@ -1415,9 +1413,7 @@ sub checkauth {
         # Auth is completed unless an additional auth is needed
         if ($require_2FA) {
             my $patron = Koha::Patrons->find( { userid => $userid } );
-            $auth_state = $patron->two_factor_policy->next_step;
-            $session->param( 'waiting-for-2FA-setup', 1 ) if $auth_state eq 'setup-additional-auth-needed';
-            $session->param( 'waiting-for-2FA',       1 ) if $auth_state eq 'additional-auth-needed';
+            $auth_state = _next_auth_state( $patron, $session );
 
             # We remove the warnings/errors we may have set incorrectly before
             %info = () if $auth_state ne 'completed';
@@ -1551,7 +1547,7 @@ sub checkauth {
     $template->param( loginprompt => 1 ) unless $info{'nopermission'};
     if ( $auth_state eq 'additional-auth-needed' ) {
         my $patron      = Koha::Patrons->find( { userid => $userid } );
-        my $policy      = $patron->two_factor_policy;
+        my $policy      = $patron->two_factor_policy( { used_method => $session->param('2FA-method') } );
         my $credentials = $policy->accepted_credentials;
         $template->param(
             TwoFA_prompt              => 1,
@@ -1570,8 +1566,9 @@ sub checkauth {
     if ( $auth_state eq 'setup-additional-auth-needed' ) {
         my $patron = Koha::Patrons->find( { userid => $userid } );
         $template->param(
-            TwoFA_setup                 => 1,
-            notice_email_address        => $patron->notice_email_address,
+            TwoFA_setup          => 1,
+            notice_email_address => $patron->notice_email_address,
+            policy               => $patron->two_factor_policy( { used_method => $session->param('2FA-method') } ),
             webauthn_unavailable_reason => Koha::Auth::WebAuthn->unavailable_reason,
         );
     }
@@ -1648,9 +1645,29 @@ sub checkauth {
     safe_exit;
 }
 
+=head2 _next_auth_state
+
+  my $auth_state = _next_auth_state( $patron, $session, $used_method );
+
+Called when the password or the second factor is correct. Returns the state of the login and stores it
+in the session. C<$used_method> is the second factor, see L<Koha::Policy::Patrons::TwoFactorAuth>.
+
+=cut
+
+sub _next_auth_state {
+    my ( $patron, $session, $used_method ) = @_;
+
+    my $auth_state = $patron->two_factor_policy( { used_method => $used_method } )->next_step;
+    $session->param( '2FA-method',            $used_method );
+    $session->param( 'waiting-for-2FA',       $auth_state eq 'additional-auth-needed'       ? 1 : 0 );
+    $session->param( 'waiting-for-2FA-setup', $auth_state eq 'setup-additional-auth-needed' ? 1 : 0 );
+
+    return $auth_state;
+}
+
 =head2 _verify_webauthn_response
 
-  my $credential = _verify_webauthn_response( $patron, $session, $webauthn_response );
+  my $credential = _verify_webauthn_response( $policy, $session, $webauthn_response );
 
 Returns the passkey or security key that the patron has used for the second step of this login,
 or nothing if the response of the browser is not valid. Only the log tells why.
@@ -1658,18 +1675,19 @@ or nothing if the response of the browser is not valid. Only the log tells why.
 =cut
 
 sub _verify_webauthn_response {
-    my ( $patron, $session, $webauthn_response ) = @_;
+    my ( $policy, $session, $webauthn_response ) = @_;
 
     return try {
         Koha::Auth::WebAuthn->new->verify_second_factor(
             {
-                credentials => $patron->two_factor_policy->accepted_credentials,
+                credentials => $policy->accepted_credentials,
                 session_id  => $session->id,
                 response    => decode_json($webauthn_response),
             }
         );
     } catch {
-        Koha::Logger->get->warn( sprintf 'Passkey or security key of patron %s refused: %s', $patron->id, $_ );
+        my $patron_id = $session->param('number');
+        Koha::Logger->get->warn("Passkey or security key of patron $patron_id refused: $_");
         return;
     };
 }
