@@ -2823,6 +2823,20 @@ tables:
             - "[% IF recall.notes %]Notes: [% recall.notes %]<br>[% END %]"
 
         - module: members
+          code: 2FA_ADD_KEY
+          branchcode: ""
+          name: "Confirmation of adding a passkey or security key"
+          is_html: 1
+          title: "Confirmation of adding a passkey or security key"
+          message_transport_type: email
+          lang: default
+          content:
+            - "<p>Dear [% borrower.firstname %] [% borrower.surname %],</p>"
+            - "<p>This is to confirm that someone added a passkey or security key to your account.</p>"
+            - "<p>If you did not do this, someone else may be using your account. Please contact technical support.</p>"
+            - "<p>Your library</p>"
+
+        - module: members
           code: 2FA_DISABLE
           branchcode: ""
           name: "Confirmation of disabling two factor authentication"
