@@ -148,6 +148,9 @@ sub authenticate_api_request {
     $c->stash_overrides();
     $c->stash_request_id();
 
+    # Somebody who is about to log in with a passkey is not known yet
+    return 1 if ( $spec->{'x-mojo-to'} // q{} ) eq 'Auth::WebAuthn#authentication';
+
     my $cookie_auth = 0;
 
     my $authorization = $spec->{'x-koha-authorization'};

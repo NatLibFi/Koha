@@ -133,6 +133,64 @@ label {
     width: 97%;
 }
 
+.login-options .submit {
+    text-align: left;
+}
+
+.login-options .login-library {
+    background: #F3F4F4;
+    margin: 0 -1.5em 1.5em;
+    padding: 1em 1.5em;
+}
+
+.login-options .login-library p {
+    margin: 0 0 .3em;
+    width: 97%;
+}
+
+.login-options .login-library select {
+    width: 100%;
+}
+
+.login-options .login-library p:has(> select) {
+    align-items: center;
+    display: grid;
+    gap: .3em;
+    grid-template-columns: 35% 1fr;
+}
+
+.login-options .login-library .warning {
+    font-size: 90%;
+    grid-column: 1 / -1;
+}
+
+/* Low screens: the library is next to the username and password, not above them */
+@media (min-width: 50em) and (max-height: 50em) {
+    #login:has(.login-library) {
+        margin-top: 2em;
+        width: 50em;
+    }
+
+    .login-options:has(.login-library) {
+        column-gap: 1.5em;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: repeat(8, auto) 1fr;
+    }
+
+    .login-options > * {
+        grid-column: 2;
+    }
+
+    .login-options .login-library {
+        align-self: start;
+        border-radius: 5px;
+        grid-column: 1;
+        grid-row: 1 / -1;
+        margin: 0;
+    }
+}
+
 .login-options .login-actions {
     display: flex;
     flex-wrap: wrap;

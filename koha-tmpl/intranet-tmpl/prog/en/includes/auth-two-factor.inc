@@ -59,6 +59,13 @@
         <input type="text" id="webauthn_nickname" maxlength="255" />
     </p>
     <p class="hint">To recognize it later, for example "Key at the circulation desk".</p>
+    [% IF policy.is_passkey_login_available %]
+        <p>
+            <label for="webauthn_passwordless"><input type="checkbox" id="webauthn_passwordless" checked="checked" /> Log in without a password</label>
+        </p>
+        <p class="hint">A PIN, a fingerprint or your face replaces the password. This is quicker, and nobody can watch you type the password.</p>
+        <p class="hint">Clear the check mark if other people can unlock the device, for example a shared computer. You will then always need your password too.</p>
+    [% END %]
     <fieldset class="action">
         <button type="button" id="add_webauthn" class="btn btn-primary" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]" data-next-page="[% next_page | html %]" data-message="[% message | html %]"
             ><i class="fa fa-key" aria-hidden="true"></i> Add a passkey or security key</button

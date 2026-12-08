@@ -34,7 +34,7 @@ use Koha::WebauthnCredentials;
 
 =head1 NAME
 
-Koha::REST::V1::Auth::WebAuthn - Controller to add passkeys and security keys
+Koha::REST::V1::Auth::WebAuthn - Controller for passkeys and security keys
 
 =head1 DESCRIPTION
 
@@ -64,6 +64,7 @@ sub registration {
                 patron            => $patron,
                 session_id        => $session->id,
                 security_key_only => !$patron->two_factor_policy->is_met_by('passkey'),
+                passwordless      => $c->req->json->{passwordless},
             }
         );
         return $c->render( status => 200, openapi => $options );
@@ -89,9 +90,10 @@ sub verification {
         # This uses the challenge. It is not part of the transaction, a rollback must not bring it back.
         my $credential = Koha::Auth::WebAuthn->new->verify_registration(
             {
-                patron     => $c->stash('koha.user'),
-                session_id => $session->id,
-                response   => $body->{credential},
+                patron       => $c->stash('koha.user'),
+                session_id   => $session->id,
+                response     => $body->{credential},
+                passwordless => $body->{passwordless},
             }
         );
         $credential->nickname( $body->{nickname} );
@@ -119,6 +121,32 @@ sub verification {
         return $c->render_resource_deleted;
     } catch {
         _render_exception( $c, $_ );
+    };
+}
+
+=head3 authentication
+
+Returns the options for I<navigator.credentials.get> in the browser, to log in without a username and
+password. The user is not known yet, so they are the same for everybody. They can only be used with the
+session cookie of the login page.
+
+=cut
+
+sub authentication {
+    my $c = shift->openapi->valid_input or return;
+
+    my ($session_id) = ( $c->cookie('CGISESSID') // q{} ) =~ /\A([0-9a-f]{32})\z/;
+
+    return $c->render(
+        status  => 403,
+        openapi => { error => 'Keys cannot be used to log in without a password', error_code => 'unavailable' }
+    ) unless $session_id && Koha::Policy::Patrons::TwoFactorAuth->is_passkey_login_available;
+
+    return try {
+        my $options = Koha::Auth::WebAuthn->new->login_options( { session_id => $session_id } );
+        return $c->render( status => 200, openapi => $options );
+    } catch {
+        $c->unhandled_exception($_);
     };
 }
 

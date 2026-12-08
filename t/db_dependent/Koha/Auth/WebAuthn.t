@@ -21,7 +21,7 @@ use utf8;
 use JSON;
 use MIME::Base64 qw( decode_base64url encode_base64url );
 use Test::Exception;
-use Test::More tests => 6;
+use Test::More tests => 8;
 
 use Test::NoWarnings;
 
@@ -32,6 +32,7 @@ use t::lib::TestBuilder;
 use Koha::Auth::WebAuthn;
 use Koha::Database;
 use Koha::WebauthnChallenges;
+use Koha::WebauthnCredentials;
 
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
@@ -92,7 +93,7 @@ t::lib::Mocks::mock_preference( 'staffClientBaseURL', 'https://staff.example.org
 
 subtest 'registration_options() tests' => sub {
 
-    plan tests => 4;
+    plan tests => 5;
 
     $schema->storage->txn_begin;
 
@@ -125,21 +126,29 @@ subtest 'registration_options() tests' => sub {
     is( $options->{authenticatorSelection}->{authenticatorAttachment}, 'cross-platform', 'Not on this computer' );
     is_deeply( $options->{hints}, ['security-key'], 'Suggest a security key' );
 
+    $options = Koha::Auth::WebAuthn->new->registration_options(
+        { patron => $patron, session_id => $SESSION, passwordless => 1 } );
+    is_deeply(
+        $options->{authenticatorSelection},
+        { residentKey => 'required', userVerification => 'required' },
+        'The key has to know the user if there is no password'
+    );
+
     $schema->storage->txn_rollback;
 };
 
 subtest 'verify_registration() tests' => sub {
 
-    plan tests => 12;
+    plan tests => 14;
 
     $schema->storage->txn_begin;
 
     my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
 
     my $register = sub {
-        my ( $authenticator, $changes ) = @_;
+        my ( $authenticator, $changes, $passwordless ) = @_;
         my $webauthn = Koha::Auth::WebAuthn->new;
-        my $params   = { patron => $patron, session_id => $SESSION };
+        my $params   = { patron => $patron, session_id => $SESSION, passwordless => $passwordless };
         my $response = $authenticator->create( $webauthn->registration_options($params), $changes );
         return $webauthn->verify_registration( { %{$params}, response => $response } );
     };
@@ -166,6 +175,12 @@ subtest 'verify_registration() tests' => sub {
         },
         'Security key'
     );
+
+    $credential = $register->( t::lib::Mocks::Authenticator->new, {}, 1 );
+    is( $credential->passwordless, 1, 'The key has a PIN, it can replace the password' );
+
+    $credential = $register->( t::lib::Mocks::Authenticator->new, { user_verified => 0 }, 1 );
+    is( $credential->passwordless, 0, 'The key has no PIN, it cannot replace the password' );
 
     $credential = $register->( t::lib::Mocks::Authenticator->new( { backup_eligible => 1, backed_up => 1 } ) );
     is( $credential->backup_eligible, 1, 'Passkey of a password manager' );
@@ -364,6 +379,92 @@ subtest 'verify_second_factor() tests' => sub {
 
     $credential->discard_changes;
     is( $credential->sign_count, 11, 'Nothing is stored for a refused response' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'login_options() tests' => sub {
+
+    plan tests => 2;
+
+    $schema->storage->txn_begin;
+
+    my $options = Koha::Auth::WebAuthn->new->login_options( { session_id => $SESSION } );
+
+    ok(
+        Koha::WebauthnChallenges->redeem( delete $options->{challenge}, $SESSION ),
+        'The challenge is for this session'
+    );
+    is_deeply(
+        $options,
+        { rpId => 'staff.example.org', allowCredentials => [], userVerification => 'required' },
+        'The browser finds the credentials, touching one is not enough'
+    );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'verify_login() tests' => sub {
+
+    plan tests => 10;
+
+    $schema->storage->txn_begin;
+
+    my $patron        = $builder->build_object( { class => 'Koha::Patrons' } );
+    my $authenticator = t::lib::Mocks::Authenticator->new( { sign_count => 7 } );
+    my $credential    = $authenticator->register($patron);
+
+    my $colleague                = $builder->build_object( { class => 'Koha::Patrons' } );
+    my $colleagues_authenticator = t::lib::Mocks::Authenticator->new;
+    $colleagues_authenticator->register($colleague);
+
+    my $verify = sub {
+        my ( $authenticator, $changes ) = @_;
+        my $webauthn = Koha::Auth::WebAuthn->new;
+        my $params   = { credentials => Koha::WebauthnCredentials->search, session_id => $SESSION };
+        my $response = $authenticator->get( $webauthn->login_options($params), $changes );
+        return $webauthn->verify_login( { %{$params}, response => $response } );
+    };
+
+    is( $verify->($authenticator)->borrowernumber, $patron->id, 'The credential tells who the user is' );
+    $credential->discard_changes;
+    is( $credential->sign_count, 8, 'The counter is stored' );
+    ok( $credential->last_used_date, 'Koha knows when the credential was used' );
+    is( $verify->($colleagues_authenticator)->borrowernumber, $colleague->id, 'Another user' );
+
+    my $key_without_pin = t::lib::Mocks::Authenticator->new( { user_verified => 0 } );
+    $key_without_pin->register($patron);
+    throws_ok { $verify->( $key_without_pin, { user_verified => 1 } ) }
+    refused('Not one of the accepted credentials'), 'The key had no PIN when it was added';
+
+    my $second_factor = t::lib::Mocks::Authenticator->new;
+    $second_factor->register( $patron, { passwordless => 0 } );
+    throws_ok { $verify->($second_factor) } refused('Not one of the accepted credentials'),
+        'The patron wants to use the key after the password';
+
+    throws_ok { $verify->( t::lib::Mocks::Authenticator->new ) } refused('Not one of the accepted credentials'),
+        'Unknown key';
+
+    my $user_handle = encode_base64url( $patron->id );
+    throws_ok { $verify->( $colleagues_authenticator, { id => $authenticator->{id}, user_handle => $user_handle } ) }
+    refused('Webauthn signature was not valid'), 'Key of another patron that claims to be the right one';
+
+    subtest 'What is refused' => sub {
+        refused_responses(
+            sub { $verify->( $colleagues_authenticator, @_ ) },
+            'webauthn.get',
+            'touching the key only' => [ { user_verified => 0 },            'The authenticator has not checked' ],
+            'no user'               => [ { user_handle   => undef },        'The authenticator has not checked' ],
+            'an empty user'         => [ { user_handle   => q{} },          'The authenticator has not checked' ],
+            'another user'          => [ { user_handle   => $user_handle }, 'The credential belongs to another user' ],
+        );
+    };
+
+    my $webauthn = Koha::Auth::WebAuthn->new;
+    my $params   = { credentials => $patron->webauthn_credentials, session_id => $SESSION };
+    my $response = $authenticator->get( $webauthn->login_options($params) );
+    throws_ok { $webauthn->verify_login( { %{$params}, response => $response, session_id => 'another' } ) }
+    refused('Not a pending challenge of this session'), 'Another session';
 
     $schema->storage->txn_rollback;
 };

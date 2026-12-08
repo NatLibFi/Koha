@@ -69,6 +69,7 @@ use Koha::Auth::Permissions;
 use Koha::Token;
 use Koha::Exceptions::Token;
 use Koha::Session;
+use Koha::WebauthnCredentials;
 
 # use utf8;
 
@@ -888,7 +889,15 @@ sub checkauth {
     # This parameter is the name of the CAS server we want to authenticate against,
     # when using authentication against multiple CAS servers, as configured in Auth_cas_servers.yaml
     my $casparam = $query->param('cas');
-    my $q_userid = $query->param('login_userid') // '';
+
+    # A passkey replaces the username and the password, it tells who the user is
+    my $request_method = $query->request_method // q{};
+    my $login_passkey =
+           $type ne 'opac'
+        && $request_method eq 'POST'
+        && Koha::Policy::Patrons::TwoFactorAuth->is_passkey_login_available ? $query->param('login_passkey') : undef;
+    my $passkey_method;
+    my $q_userid = $login_passkey ? q{} : $query->param('login_userid') // '';
 
     my $session;
     my $invalid_otp_token;
@@ -1047,8 +1056,6 @@ sub checkauth {
         }
     }
 
-    my $request_method = $query->request_method // q{};
-
     if ( $auth_state eq 'failed' || $logout ) {
         $sessionID = undef;
         $userid    = undef;
@@ -1111,6 +1118,7 @@ sub checkauth {
         }
         if (   ( $cas && $query->param('ticket') )
             || $q_userid
+            || $login_passkey
             || ( $shib && $shib_login )
             || $pki_field ne 'None'
             || $emailaddress )
@@ -1132,7 +1140,17 @@ sub checkauth {
 
             # If shib login and match were successful, skip further login methods
             unless ($shibSuccess) {
-                if ( $cas && $query->param('ticket') ) {
+                if ($login_passkey) {
+                    my ( $patron, $method ) =
+                        _verify_login_passkey( $login_passkey, scalar $query->cookie('CGISESSID') );
+                    if ($patron) {
+                        $q_userid       = $patron->userid;    # The login page tells if the account cannot be used
+                        $passkey_method = $method;
+                        ( $return, $cardnumber, $userid ) =
+                            _check_account( $patron, 1, $patron->cardnumber, $patron->userid );
+                    }
+                    $info{'invalid_passkey'} = 1 unless $return;
+                } elsif ( $cas && $query->param('ticket') ) {
                     my $retuserid;
                     my $patron;
                     ( $return, $cardnumber, $retuserid, $patron, $cas_ticket ) =
@@ -1413,7 +1431,7 @@ sub checkauth {
         # Auth is completed unless an additional auth is needed
         if ($require_2FA) {
             my $patron = Koha::Patrons->find( { userid => $userid } );
-            $auth_state = _next_auth_state( $patron, $session );
+            $auth_state = _next_auth_state( $patron, $session, $passkey_method );
 
             # We remove the warnings/errors we may have set incorrectly before
             %info = () if $auth_state ne 'completed';
@@ -1451,6 +1469,22 @@ sub checkauth {
             Koha::Exceptions::Token::WrongCSRFToken->throw;
         }
 
+        # The same response of a passkey cannot be sent again, so reloading the page would be a failed login.
+        # There is no redirect if the login has interrupted an operation, that one needs a POST request.
+        if (   $passkey_method
+            && $auth_state eq 'completed'
+            && ( $op // q{} ) !~ m{^cud-}
+            && !$params->{do_not_print} )
+        {
+            my $uri = URI->new( get_script_name() );
+            $uri->query( $query->query_string =~ tr/;/&/r );    # Scripts in the browser do not know the semicolon
+            $uri->query_param_delete($_)
+                foreach qw( login_passkey login_userid login_password login_op koha_login_context csrf_token ),
+                qw( branch desk_id register_id );
+            print $query->redirect( -uri => $uri->as_string, -cookie => $cookie, -status => '303 See other' );
+            safe_exit;
+        }
+
         # In case, that this request was a login attempt, we want to prevent that users can repost the opac login
         # request. We therefore redirect the user to the requested page again without the login parameters.
         # See Post/Redirect/Get (PRG) design pattern: https://en.wikipedia.org/wiki/Post/Redirect/Get
@@ -1486,7 +1520,7 @@ sub checkauth {
 
     # get the inputs from the incoming query
     my @inputs          = ();
-    my @inputs_to_clean = qw( login_userid login_password ticket logout.x otp_token webauthn_response );
+    my @inputs_to_clean = qw( login_userid login_password login_passkey ticket logout.x otp_token webauthn_response );
     foreach my $name ( param $query ) {
         next if grep { $name eq $_ } @inputs_to_clean;
         my @value = $query->multi_param($name);
@@ -1541,6 +1575,8 @@ sub checkauth {
         auth_error                            => $auth_error,
     );
 
+    $template->param( passkey_login => Koha::Policy::Patrons::TwoFactorAuth->is_passkey_login_available )
+        if $type ne 'opac';
     $template->param( SCO_login   => 1 ) if ( $query->param('sco_user_login') );
     $template->param( SCI_login   => 1 ) if ( $query->param('sci_user_login') );
     $template->param( OpacPublic  => C4::Context->preference("OpacPublic") );
@@ -1690,6 +1726,46 @@ sub _verify_webauthn_response {
         Koha::Logger->get->warn("Passkey or security key of patron $patron_id refused: $_");
         return;
     };
+}
+
+=head2 _verify_login_passkey
+
+  my ( $patron, $method ) = _verify_login_passkey( $login_passkey, $session_id );
+
+Returns the patron who logs in with a passkey or security key instead of the username and password, and
+which of the two it is. Returns nothing if the response of the browser is not valid or if this patron has to
+enter the password. Only the log tells why.
+
+=cut
+
+sub _verify_login_passkey {
+    my ( $login_passkey, $session_id ) = @_;
+
+    my ( $patron, $method ) = try {
+        my $credential = Koha::Auth::WebAuthn->new->verify_login(
+            {
+                credentials => Koha::WebauthnCredentials->new->filter_by_usable,
+                session_id  => $session_id,
+                response    => decode_json($login_passkey),
+            }
+        );
+        my $patron = Koha::Patrons->find( $credential->borrowernumber );
+        die sprintf "Patron %s has to enter the password\n", $patron->id
+            unless $patron->userid && $patron->two_factor_policy->can_replace_password( $credential->method );
+
+        ( $patron, $credential->method );
+    } catch {
+        Koha::Logger->get->warn("Login with a passkey or security key refused: $_");
+        ();
+    };
+
+    if ( $patron && C4::Context->preference('AuthSuccessLog') ) {
+        logaction( 'AUTH', 'SUCCESS', $patron->id, 'Valid passkey or security key for ' . $patron->userid, 'intranet' );
+    } elsif ( !$patron && C4::Context->preference('AuthFailureLog') ) {
+        logaction( 'AUTH', 'FAILURE', 0, 'Passkey or security key refused', 'intranet' );
+    }
+
+    return $patron ? ( $patron, $method ) : ();
 }
 
 =head2 check_api_auth

@@ -109,6 +109,8 @@
 
         const error_message = document.getElementById("webauthn_error");
         button.addEventListener("click", async () => {
+            if (button.form && !button.form.reportValidity()) return;
+
             error_message.hidden = true;
             button.disabled = true;
             try {
@@ -129,21 +131,41 @@
         });
     }
 
+    // Sends the login form with the response of a passkey or security key
+    async function log_in(button, options, field_id) {
+        const response = await get_credential(options);
+        document.getElementById(field_id).value = JSON.stringify(response);
+        button.form.requestSubmit();
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
-        on_click("use_webauthn", async button => {
-            const response = await get_credential(
-                JSON.parse(button.dataset.options)
-            );
-            document.getElementById("webauthn_response").value =
-                JSON.stringify(response);
-            button.form.requestSubmit();
-        });
+        on_click("use_webauthn", button =>
+            log_in(
+                button,
+                JSON.parse(button.dataset.options),
+                "webauthn_response"
+            )
+        );
+
+        on_click("log_in_with_passkey", async button =>
+            log_in(
+                button,
+                await post("/api/v1/auth/webauthn/authentication"),
+                "login_passkey"
+            )
+        );
 
         on_click("add_webauthn", async button => {
             const url = "/api/v1/auth/webauthn/registration";
-            const credential = await create_credential(await post(url));
+            const passwordless = document.getElementById(
+                "webauthn_passwordless"
+            )?.checked;
+            const credential = await create_credential(
+                await post(url, { passwordless })
+            );
             await post(`${url}/verification`, {
                 credential,
+                passwordless,
                 nickname: document.getElementById("webauthn_nickname").value,
             });
             if (button.dataset.message) alert(button.dataset.message);

@@ -122,6 +122,8 @@
             <div id="login_error"><strong>Error: </strong>Too many invalid two-factor codes. Please log in again.</div>
         [% ELSIF invalid_username_or_password %]
             <div id="login_error"><strong>Error: </strong>Invalid username or password</div>
+        [% ELSIF invalid_passkey %]
+            <div id="login_error"><strong>Error: </strong>You cannot log in with this passkey or security key alone. Please enter your username and password.</div>
         [% ELSIF is_anonymous_patron %]
             <div id="login_error"><strong>Error: </strong>You can't log in as the anonymous patron!</div>
         [% END %]
@@ -161,7 +163,7 @@
                 <p>If you do not have an external account, but do have a local account, you can still log in: </p>
             [% END # /IF  identity_providers.size %]
 
-            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" class="validated">
+            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" class="validated [% IF passkey_login %]login-options[% END %]">
                 [% INCLUDE 'csrf-token.inc' %]
                 <input type="hidden" name="login_op" value="cud-login" />
                 <input type="hidden" name="koha_login_context" value="intranet" />
@@ -170,6 +172,9 @@
                     [% NEXT IF INPUT.name == "koha_login_context" %]
                     [% NEXT IF INPUT.name == "branch" %]
                     <input type="hidden" name="[% INPUT.name | html %]" value="[% INPUT.value | html %]" />
+                [% END %]
+                [% IF passkey_login && !IndependentBranches %]
+                    <div class="login-library">[% PROCESS library_fields tabindex = 1 %]</div>
                 [% END %]
                 <p>
                     <label for="userid">Username:</label>
@@ -180,11 +185,11 @@
                     <input type="password" name="login_password" id="password" class="input" value="" size="20" tabindex="2" autocomplete="off" />
                 </p>
 
-                [% UNLESS IndependentBranches %]
+                [% BLOCK library_fields %]
                     <p>
                         [% IF Koha.Preference('ForceLibrarySelection') %]
                             <label for="set-library-branch" class="required">Library:</label>
-                            <select name="branch" id="set-library-branch" class="input" tabindex="3" required="required">
+                            <select name="branch" id="set-library-branch" class="input" tabindex="[% tabindex | html %]" required="required">
                                 <option value=""></option>
                                 [% FOREACH l IN Branches.all( unfiltered => 1 ip_limit => 1 ) %]
                                     <option value="[% l.branchcode | html %]">[% l.branchname | html %]</option>
@@ -193,7 +198,7 @@
                             </select>
                         [% ELSE %]
                             <label for="set-library-branch">Library:</label>
-                            <select name="branch" id="set-library-branch" class="input" tabindex="3">
+                            <select name="branch" id="set-library-branch" class="input" tabindex="[% tabindex | html %]">
                                 <option value="">My library</option>
                                 [% FOREACH l IN Branches.all( unfiltered => 1 ip_limit => 1 ) %]
                                     <option value="[% l.branchcode | html %]">[% l.branchname | html %]</option>
@@ -209,7 +214,7 @@
                     [% IF Koha.Preference('UseCirculationDesks') && Desks.all %]
                         <p>
                             <label for="set-library-desk_id">Desk:</label>
-                            <select name="desk_id" id="set-library-desk_id" class="input" tabindex="3">
+                            <select name="desk_id" id="set-library-desk_id" class="input" tabindex="[% tabindex | html %]">
                                 <option id="nodesk" value="">---</option>
                                 [% FOREACH d IN Desks.all %]
                                     <option class="[% d.branchcode | html %]" value="[% d.desk_id | html %]" disabled>[% d.desk_name | html %]</option>
@@ -221,15 +226,28 @@
                     [% IF Koha.Preference('UseCashRegisters') && Registers.all().size %]
                         <p>
                             <label for="set-library-register_id">Cash register:</label>
-                            <select name="register_id" id="set-library-register_id" class="input" tabindex="4">
+                            <select name="register_id" id="set-library-register_id" class="input" tabindex="[% tabindex | html %]">
                                 <option id="noregister" value="" selected="selected">Library default</option>
                                 [% PROCESS options_for_registers registers => Registers.all() %]
                             </select>
                         </p>
                     [% END %]
                 [% END %]
+                [% UNLESS IndependentBranches || passkey_login %]
+                    [% PROCESS library_fields tabindex = 3 %]
+                [% END %]
 
                 <p class="submit"><input id="submit-button" type="submit" class="btn btn-primary" value="Log in" tabindex="4" /></p>
+                [% IF passkey_login %]
+                    <p class="login-or">[% tp('Between two ways to log in', 'or') | html %]</p>
+                    <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
+                    <input type="hidden" name="login_passkey" id="login_passkey" value="" />
+                    <p>
+                        <button type="button" id="log_in_with_passkey" class="btn btn-default" tabindex="5" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]"
+                            ><i class="fa fa-key" aria-hidden="true"></i> Use a passkey or security key</button
+                        >
+                    </p>
+                [% END %]
             </form>
 
             [% IF ( casAuthentication ) %]
@@ -326,7 +344,7 @@
 
 [% MACRO jsinclude BLOCK %]
     [% Asset.js("js/show-password-toggle.js") | $raw %]
-    [% IF webauthn_options || TwoFA_setup %]
+    [% IF passkey_login || webauthn_options || TwoFA_setup %]
         [% Asset.js("js/webauthn.js") | $raw %]
     [% END %]
     <script nonce="[% Koha.CSPNonce | $raw %]" data-tt-allowed="true">
