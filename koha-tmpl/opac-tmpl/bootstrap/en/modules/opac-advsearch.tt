@@ -469,9 +469,14 @@
                                         <option value="ctype:r">Directories</option>
                                         <option value="ctype:s">Statistics</option>
                                         <option value="ctype:t">Technical reports</option>
+                                        <option value="ctype:u">Standards/specifications</option>
                                         <option value="ctype:v">Legal cases and case notes</option>
                                         <option value="ctype:w">Law reports and digests</option>
+                                        <option value="ctype:y">Yearbooks</option>
                                         <option value="ctype:z">Treaties </option>
+                                        <option value="ctype:2">Offprints</option>
+                                        <option value="ctype:5">Calendars</option>
+                                        <option value="ctype:6">Comics/graphic novels</option>
                                     </select>
                                 </fieldset>
                             </div>
