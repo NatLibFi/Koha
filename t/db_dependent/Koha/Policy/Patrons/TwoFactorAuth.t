@@ -20,7 +20,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 4;
+use Test::More tests => 5;
 
 use Koha::Database;
 use Koha::Policy::Patrons::TwoFactorAuth;
@@ -80,6 +80,21 @@ subtest 'requirement and next_step' => sub {
         is( $policy->requirement, $requirement, "Required: $requirement" ) if $auth_method eq 'password';
         is( $policy->next_step,   $next_step,   "$requirement, $auth_method" );
     }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'accepts_code' => sub {
+
+    plan tests => 2;
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { secret => undef } } );
+    ok( !$patron->two_factor_policy->accepts_code, 'The patron does not have an app' );
+
+    $patron->secret('a secret');
+    ok( $patron->two_factor_policy->accepts_code, 'The patron has an app' );
 
     $schema->storage->txn_rollback;
 };

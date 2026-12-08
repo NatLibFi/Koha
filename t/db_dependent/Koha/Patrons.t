@@ -2896,7 +2896,7 @@ subtest 'lock' => sub {
 };
 
 subtest 'anonymize' => sub {
-    plan tests => 11;
+    plan tests => 12;
 
     my $patron1 = $builder->build_object( { class => 'Koha::Patrons' } )->store;
     my $patron2 = $builder->build_object( { class => 'Koha::Patrons' } )->store;
@@ -2910,6 +2910,8 @@ subtest 'anonymize' => sub {
     t::lib::Mocks::mock_preference( 'BorrowerMandatoryField', 'surname|email|cardnumber' );
     my $surname    = $patron1->surname;       # expect change, no clear
     my $branchcode = $patron1->branchcode;    # expect skip
+    $builder->build_object(
+        { class => 'Koha::WebauthnCredentials', value => { borrowernumber => $patron1->borrowernumber } } );
     $patron1->anonymize;
     is( $patron1->anonymized, 1, 'Check flag' );
 
@@ -2917,9 +2919,10 @@ subtest 'anonymize' => sub {
     is( $patron1->firstname,   undef, 'First name cleared' );
     isnt( $patron1->surname, $surname, 'Surname changed' );
     ok( $patron1->surname =~ /^\w{10}$/, 'Mandatory surname randomized' );
-    is( $patron1->branchcode,        $branchcode, 'Branch code skipped' );
-    is( $patron1->email,             undef,       'Email was mandatory, must be cleared' );
-    is( $patron1->checkprevcheckout, 'inherit',   'Enum checkprevcheckout is reset to the default value' );
+    is( $patron1->branchcode,                  $branchcode, 'Branch code skipped' );
+    is( $patron1->email,                       undef,       'Email was mandatory, must be cleared' );
+    is( $patron1->checkprevcheckout,           'inherit',   'Enum checkprevcheckout is reset to the default value' );
+    is( $patron1->webauthn_credentials->count, 0,           'Passkeys and security keys deleted' );
 
     # Test wrapper in Koha::Patrons
     $patron1->surname($surname)->store;    # restore

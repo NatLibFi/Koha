@@ -1345,22 +1345,23 @@ sub two_factor_policy {
 
 my $has_2fa = $patron->has_2fa_enabled;
 
-Returns 1 if the patron has two-factor authentication enabled, 0 otherwise.
+Returns 1 if the patron has anything that L</reset_2fa> removes: the auth_method I<two-factor>,
+a secret, a passkey or a security key. Returns 0 otherwise.
 
 =cut
 
 sub has_2fa_enabled {
     my ($self) = @_;
 
-    return ( defined $self->secret && $self->secret ne '' ) ? 1 : 0;
+    return $self->auth_method eq 'two-factor' || $self->secret || $self->webauthn_credentials->count ? 1 : 0;
 }
 
 =head3 reset_2fa
 
 $patron->reset_2fa;
 
-Resets the patron's two-factor authentication settings by clearing the secret
-and setting the auth_method back to 'password'.
+Resets the patron's two-factor authentication settings by clearing the secret,
+deleting the passkeys and security keys, and setting the auth_method back to 'password'.
 
 Returns the patron object for method chaining.
 
@@ -1369,12 +1370,17 @@ Returns the patron object for method chaining.
 sub reset_2fa {
     my ($self) = @_;
 
-    $self->set(
-        {
-            secret      => undef,
-            auth_method => 'password',
+    $self->_result->result_source->schema->txn_do(
+        sub {
+            $self->webauthn_credentials->delete;
+            $self->set(
+                {
+                    secret      => undef,
+                    auth_method => 'password',
+                }
+            )->store;
         }
-    )->store;
+    );
 
     logaction( "MEMBERS", "RESET 2FA", $self->borrowernumber, "" )
         if C4::Context->preference("BorrowersLog");
@@ -3099,6 +3105,7 @@ sub anonymize {
     foreach my $col (@columns) {
         $self->_anonymize_column( $col, $mandatory->{ lc $col } );
     }
+    $self->webauthn_credentials->delete;
     $self->anonymized(1)->store;
 }
 

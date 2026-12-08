@@ -5,6 +5,7 @@
 [% USE Desks %]
 [% USE Categories %]
 [% USE Registers %]
+[% USE To %]
 [% USE AuthClient %]
 [% USE AdditionalContents %]
 [% PROCESS 'i18n.inc' %]
@@ -253,7 +254,7 @@
                 [% END %]
             [% END %]
         [% ELSIF TwoFA_prompt %]
-            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" autocomplete="off">
+            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" class="[% IF webauthn_options %]login-options[% END %]" autocomplete="off">
                 [% INCLUDE 'csrf-token.inc' %]
                 <input type="hidden" name="login_op" value="cud-login" />
                 <input type="hidden" name="koha_login_context" value="intranet" />
@@ -265,18 +266,40 @@
                 [% END %]
                 [% IF invalid_otp_token %]
                     <div id="login_error">Invalid two-factor code</div>
+                [% ELSIF invalid_webauthn_response %]
+                    <div id="login_error">The passkey or security key could not be verified</div>
+                [% ELSIF !webauthn_options && !accepts_code %]
+                    <div id="login_error">None of your passkeys or security keys can be used at this address. Please contact the Koha administrator.</div>
                 [% END %]
 
-                <div id="email_error" class="alert alert-warning" style="display: none;"></div>
-                <div id="email_success" class="alert alert-info" style="display: none;"></div>
-                <p>
-                    <label for="otp_token">Two-factor authentication code:</label>
-                    <input type="text" name="otp_token" id="otp_token" class="input focus" value="" size="20" tabindex="1" autocomplete="one-time-code" inputmode="numeric" autocapitalize="off" />
-                </p>
-                <p>
-                    <input type="submit" id="submit-button" class="btn btn-primary" value="Verify code" />
-                    [% IF Koha.Preference('TwoFactorAuthenticationEmailFallback') %]
-                        <a class="send_otp" id="send_otp" href="#">Send the code by email</a>
+                [% IF webauthn_options %]
+                    <p>One more step: confirm that it is you.</p>
+                    <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
+                    <input type="hidden" name="webauthn_response" id="webauthn_response" value="" />
+                    <p>
+                        <button type="button" id="use_webauthn" class="btn btn-primary focus" data-options="[% To.json(webauthn_options) | html %]" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]"
+                            ><i class="fa fa-key" aria-hidden="true"></i> Use a passkey or security key</button
+                        >
+                    </p>
+                    [% IF accepts_code %]
+                        <p class="login-or">[% tp('Between two ways to log in', 'or') | html %]</p>
+                    [% END %]
+                [% END %]
+
+                [% IF accepts_code %]
+                    <div id="email_error" class="alert alert-warning" style="display: none;"></div>
+                    <div id="email_success" class="alert alert-info" style="display: none;"></div>
+                    <p>
+                        <label for="otp_token">Two-factor authentication code:</label>
+                        <input type="text" name="otp_token" id="otp_token" class="input [% UNLESS webauthn_options %]focus[% END %]" value="" size="20" tabindex="1" autocomplete="one-time-code" inputmode="numeric" autocapitalize="off" />
+                    </p>
+                [% END %]
+                <p class="login-actions">
+                    [% IF accepts_code %]
+                        <input type="submit" id="submit-button" class="btn [% IF webauthn_options %]btn-default[% ELSE %]btn-primary[% END %]" value="Verify code" />
+                        [% IF Koha.Preference('TwoFactorAuthenticationEmailFallback') %]
+                            <a class="send_otp" id="send_otp" href="#">Send the code by email</a>
+                        [% END %]
                     [% END %]
                     <a class="cancel" id="logout" href="/cgi-bin/koha/mainpage.pl?logout.x=1">Cancel</a>
                 </p>
@@ -294,6 +317,9 @@
 
 [% MACRO jsinclude BLOCK %]
     [% Asset.js("js/show-password-toggle.js") | $raw %]
+    [% IF webauthn_options %]
+        [% Asset.js("js/webauthn.js") | $raw %]
+    [% END %]
     <script nonce="[% Koha.CSPNonce | $raw %]" data-tt-allowed="true">
         const notice_email_address_missing = [% !notice_email_address ? 1 : 0 | html %];
     </script>

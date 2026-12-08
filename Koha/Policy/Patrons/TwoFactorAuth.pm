@@ -35,10 +35,14 @@ Koha::Policy::Patrons::TwoFactorAuth - module to deal with the two-factor authen
     # The password is correct: is the patron logged in?
     my $auth_state = $patron->two_factor_policy->next_step;
 
+    # If not, what can be used for the second step?
+    my $is_code_accepted = $patron->two_factor_policy->accepts_code;
+    my $credentials      = $patron->two_factor_policy->accepted_credentials;
+
 =head1 DESCRIPTION
 
-Tells what is needed from a patron to log in to the staff interface. It only decides,
-the second factor itself is checked by L<Koha::Auth::TwoFactorAuth>.
+Tells what is needed from a patron to log in to the staff interface. It only decides, the second
+factor itself is checked by L<Koha::Auth::TwoFactorAuth> and L<Koha::Auth::WebAuthn>.
 
 =head1 API
 
@@ -106,6 +110,35 @@ sub next_step {
     return 'completed'              if $requirement eq 'disabled';
     return 'additional-auth-needed' if $self->{patron}->auth_method eq 'two-factor';
     return $requirement eq 'enforced' ? 'setup-additional-auth-needed' : 'completed';
+}
+
+=head3 accepts_code
+
+    if ( $policy->accepts_code ) { ... }
+
+Returns true if the patron can use a code for the second step, from an app or by email.
+
+=cut
+
+sub accepts_code {
+    my ($self) = @_;
+
+    return $self->{patron}->secret ? 1 : 0;
+}
+
+=head3 accepted_credentials
+
+    my $credentials = $policy->accepted_credentials;
+
+Returns the passkeys and security keys that the patron can use for the second step, as a
+I<Koha::WebauthnCredentials> object.
+
+=cut
+
+sub accepted_credentials {
+    my ($self) = @_;
+
+    return $self->{patron}->webauthn_credentials->filter_by_usable;
 }
 
 1;

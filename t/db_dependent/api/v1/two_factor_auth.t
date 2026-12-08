@@ -299,7 +299,7 @@ subtest 'email registration and verification' => sub {
 
 subtest 'send_otp_token' => sub {
 
-    plan tests => 20;
+    plan tests => 23;
 
     $schema->storage->txn_begin;
 
@@ -387,6 +387,17 @@ subtest 'send_otp_token' => sub {
         $queued, 'No message was queued'
     );
     t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
+
+    # The patron only has passkeys or security keys
+    my $secret = $patron->secret;
+    $patron->secret(undef)->store;
+    $tx = $t->ua->build_tx( POST => "/api/v1/auth/otp/token_delivery" );
+    $tx->req->cookies( { name => 'CGISESSID', value => $session->id } );
+    $tx->req->env( { REMOTE_ADDR => $remote_address } );
+    $session->param( '2FA-email-sent-at', 0 );
+    $session->flush;
+    $t->request_ok($tx)->status_is(403)->json_is( { error => 'code_not_accepted' } );
+    $patron->secret($secret)->store;
 
     # Change flags: not enough authorization anymore
     $patron->flags(16)->store;
