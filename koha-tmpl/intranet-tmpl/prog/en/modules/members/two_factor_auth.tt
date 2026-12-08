@@ -131,7 +131,12 @@
                         [% FOREACH credential IN credentials %]
                             <tr>
                                 <td>[% credential.nickname | html %]</td>
-                                <td>[% IF credential.method == 'security_key' %]<span>Security key</span>[% ELSE %]<span>Passkey</span>[% END %]</td>
+                                <td>
+                                    [% IF credential.method == 'security_key' %]<span>Security key</span>[% ELSE %]<span>Passkey</span>[% END %]
+                                    [% IF policy.is_passkey_login_available && !credential.passwordless %]
+                                        <div class="hint">Only after the password</div>
+                                    [% END %]
+                                </td>
                                 <td>[% credential.created_date | $KohaDates with_hours => 1 %]</td>
                                 <td>[% credential.last_used_date | $KohaDates with_hours => 1 %]</td>
                                 [% IF can_change %]

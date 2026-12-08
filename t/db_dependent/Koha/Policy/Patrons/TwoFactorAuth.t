@@ -22,7 +22,7 @@ use Modern::Perl;
 use Test::MockModule;
 use Test::MockObject;
 use Test::NoWarnings;
-use Test::More tests => 10;
+use Test::More tests => 12;
 
 use Koha::Database;
 use Koha::Policy::Patrons::TwoFactorAuth;
@@ -360,6 +360,83 @@ subtest 'requirement for superlibrarians' => sub {
 
     t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'something else' );
     is( $librarian->two_factor_policy->requirement, 'enabled', 'An unknown value does not disable it' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'is_passkey_login_available' => sub {
+
+    my $unavailable_reason;
+    my $webauthn = Test::MockModule->new('Koha::Auth::WebAuthn');
+    $webauthn->mock( 'unavailable_reason', sub { $unavailable_reason } );
+
+    my @tests = (
+
+        # TwoFactorAuthenticationPasswordless, TwoFactorAuthentication, for superlibrarians, reason, is available
+        [ 1, 'enabled',  'inherit',  undef,      1 ],
+        [ 1, 'disabled', 'enforced', undef,      1 ],
+        [ 0, 'enabled',  'inherit',  undef,      0 ],
+        [ 1, 'disabled', 'inherit',  undef,      0 ],
+        [ 1, 'enabled',  'inherit',  'base_url', 0 ],
+    );
+
+    plan tests => scalar @tests;
+
+    foreach my $test (@tests) {
+        my ( $is_allowed, $staff, $superlibrarians, $reason, $is_available ) = @$test;
+
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless',     $is_allowed );
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 $staff );
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', $superlibrarians );
+        $unavailable_reason = $reason;
+
+        is(
+            Koha::Policy::Patrons::TwoFactorAuth->is_passkey_login_available, $is_available,
+            join q{, }, $is_allowed, $staff, $superlibrarians, $reason // 'available'
+        );
+    }
+};
+
+subtest 'can_replace_password' => sub {
+
+    my $webauthn = Test::MockModule->new('Koha::Auth::WebAuthn');
+    $webauthn->mock( 'unavailable_reason', sub { undef } );
+
+    my @tests = (
+
+        # requirement, what can be used without a password
+        [ 'disabled',              q{} ],
+        [ 'enabled',               'security_key passkey' ],
+        [ 'enforced',              'security_key passkey' ],
+        [ 'enforced_passkey',      'security_key passkey' ],
+        [ 'enforced_security_key', 'security_key' ],
+    );
+
+    plan tests => @tests + 2;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless',     1 );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
+
+    my $policy         = build_staff_member()->two_factor_policy;
+    my $usable_methods = sub {
+        join q{ }, grep { $policy->can_replace_password($_) } qw( security_key otp passkey );
+    };
+
+    foreach my $test (@tests) {
+        my ( $requirement, $methods ) = @$test;
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', $requirement );
+        is( $usable_methods->(), $methods, $requirement );
+    }
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'disabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'enforced' );
+    is( $usable_methods->(), q{}, 'Only superlibrarians use two-factor authentication' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',             'enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless', 0 );
+    is( $usable_methods->(), q{}, 'The password is always needed' );
 
     $schema->storage->txn_rollback;
 };

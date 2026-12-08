@@ -44,7 +44,7 @@ t::lib::Mocks::Authenticator - A security key and the browser it is used with
     # A response that has to be refused
     my $response = $authenticator->get( $options, { origin => 'https://evil.example.org' } );
 
-    # A patron who already uses the key
+    # A patron who already uses the key, also without a password
     my $credential = $authenticator->register($patron);
 
 =head1 DESCRIPTION
@@ -173,9 +173,9 @@ sub get {
 =cut
 
 sub register {
-    my ( $self, $patron ) = @_;
+    my ( $self, $patron, $changes ) = @_;
     my $webauthn = Koha::Auth::WebAuthn->new;
-    my $params   = { patron => $patron, session_id => 'registration' };
+    my $params   = { patron => $patron, session_id => 'registration', passwordless => 1, %{ $changes // {} } };
 
     return $webauthn->verify_registration(
         { %{$params}, response => $self->create( $webauthn->registration_options($params) ) } )->store;
