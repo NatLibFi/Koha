@@ -46,6 +46,7 @@ use C4::Installer::PerlModules;
 use Koha;
 use Koha::DateUtils qw( dt_from_string output_pref );
 use Koha::Acquisition::Currencies;
+use Koha::Auth::WebAuthn;
 use Koha::Authorities;
 use Koha::BackgroundJob;
 use Koha::BiblioFrameworks;
@@ -61,6 +62,7 @@ use Koha::ILL::Request::Config;
 use Koha::SearchEngine::Elasticsearch;
 use Koha::Logger;
 use Koha::Filter::MARC::ViewPolicy;
+use Koha::WebauthnCredentials;
 
 use C4::Members::Statistics;
 
@@ -629,6 +631,17 @@ if ( $tab eq 'sysinfo' ) {
     {
         $template->param( warnDbRowFormat => C4::Installer->has_non_dynamic_row_format );
     }
+
+    # Passkeys and security keys
+    my $webauthn_unavailable_reason = Koha::Auth::WebAuthn->unavailable_reason;
+    my @prefs_requiring_webauthn    = grep { ( C4::Context->preference($_) // q{} ) =~ /\Aenforced_/ }
+        qw( TwoFactorAuthentication TwoFactorAuthenticationAsSuperlibrarian );
+    $template->param(
+        webauthn_unavailable_reason     => $webauthn_unavailable_reason,
+        warnPrefsRequireWebauthn        => $webauthn_unavailable_reason ? \@prefs_requiring_webauthn : [],
+        warnUnusableWebauthnCredentials => Koha::WebauthnCredentials->count -
+            Koha::WebauthnCredentials->new->filter_by_usable->count,
+    );
 
     # NotifyPasswordChange
     if ( C4::Context->preference('NotifyPasswordChange') ) {
