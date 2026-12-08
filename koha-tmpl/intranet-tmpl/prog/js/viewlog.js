@@ -405,6 +405,21 @@ function renderObject(data, type, row) {
                 "</a>"
             );
         }
+        if (type === "display" && row.item) {
+            const itemnumber = encodeURIComponent(row.item.item_id);
+            const biblionumber = encodeURIComponent(row.item.biblio_id);
+            return (
+                '<a href="/cgi-bin/koha/catalogue/moredetail.pl?itemnumber=' +
+                itemnumber +
+                "&biblionumber=" +
+                biblionumber +
+                "#item" +
+                itemnumber +
+                '">' +
+                __("Item %s").format(escapeHtml(obj)) +
+                "</a>"
+            );
+        }
         return escapeHtml(obj);
     }
 
