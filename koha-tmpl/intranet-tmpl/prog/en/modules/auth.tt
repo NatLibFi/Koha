@@ -305,6 +305,11 @@
                 </p>
             </form>
         [% ELSIF TwoFA_setup %]
+            [% UNLESS webauthn_unavailable_reason %]
+                <h2>Passkey or security key</h2>
+                [% PROCESS add_key_form next_page => '/cgi-bin/koha/mainpage.pl' message => t('The passkey or security key has been added. You will be redirected to the login screen.') %]
+                <h2>Authenticator app</h2>
+            [% END %]
             [% PROCESS registration_form %]
         [% END %]
 
@@ -317,7 +322,7 @@
 
 [% MACRO jsinclude BLOCK %]
     [% Asset.js("js/show-password-toggle.js") | $raw %]
-    [% IF webauthn_options %]
+    [% IF webauthn_options || TwoFA_setup %]
         [% Asset.js("js/webauthn.js") | $raw %]
     [% END %]
     <script nonce="[% Koha.CSPNonce | $raw %]" data-tt-allowed="true">

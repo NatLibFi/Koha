@@ -11,16 +11,18 @@
             .replace(/\+/g, "-")
             .replace(/\//g, "_")
             .replace(/=+$/, "");
+    const from_descriptors = credentials =>
+        credentials.map(credential => ({
+            ...credential,
+            id: from_base64url(credential.id),
+        }));
 
     async function get_credential(options) {
         const { id, response } = await navigator.credentials.get({
             publicKey: {
                 ...options,
                 challenge: from_base64url(options.challenge),
-                allowCredentials: options.allowCredentials.map(credential => ({
-                    ...credential,
-                    id: from_base64url(credential.id),
-                })),
+                allowCredentials: from_descriptors(options.allowCredentials),
             },
         });
         return {
@@ -34,6 +36,46 @@
                     : undefined,
             },
         };
+    }
+
+    async function create_credential(options) {
+        const { id, response } = await navigator.credentials.create({
+            publicKey: {
+                ...options,
+                challenge: from_base64url(options.challenge),
+                user: { ...options.user, id: from_base64url(options.user.id) },
+                excludeCredentials: from_descriptors(
+                    options.excludeCredentials
+                ),
+            },
+        });
+        return {
+            id,
+            response: {
+                clientDataJSON: to_base64url(response.clientDataJSON),
+                authenticatorData: to_base64url(
+                    response.getAuthenticatorData()
+                ),
+                transports: response.getTransports(),
+            },
+        };
+    }
+
+    async function post(url, body = {}) {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        if (response.status === 204) return;
+
+        const result = await response.json();
+        if (response.ok) return result;
+
+        const error = new Error(result.error);
+        error.name = response.status === 401 ? "LoginRequired" : "ServerError";
+        if (response.status === 409) error.name = "InvalidStateError";
+        throw error;
     }
 
     function explain(error, base_url) {
@@ -50,11 +92,16 @@
         if (error.name === "NotAllowedError") {
             return __("The request was cancelled or it has timed out.");
         }
+        if (error.name === "InvalidStateError") {
+            return __(
+                "You have already added this device or security key. Choose another one."
+            );
+        }
         return __("Something went wrong: %s").format(error.message);
     }
 
-    document.addEventListener("DOMContentLoaded", () => {
-        const button = document.getElementById("use_webauthn");
+    function on_click(button_id, action) {
+        const button = document.getElementById(button_id);
         if (!button) return;
 
         const error_message = document.getElementById("webauthn_error");
@@ -62,20 +109,42 @@
             error_message.hidden = true;
             button.disabled = true;
             try {
-                const response = await get_credential(
-                    JSON.parse(button.dataset.options)
-                );
-                document.getElementById("webauthn_response").value =
-                    JSON.stringify(response);
-                button.form.requestSubmit();
+                await action(button);
             } catch (error) {
+                button.disabled = false;
+                if (error.name === "LoginRequired") {
+                    document.getElementById("webauthn_login_again").hidden =
+                        false;
+                    return;
+                }
                 error_message.textContent = explain(
                     error,
                     button.dataset.baseUrl
                 );
                 error_message.hidden = false;
-                button.disabled = false;
             }
+        });
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+        on_click("use_webauthn", async button => {
+            const response = await get_credential(
+                JSON.parse(button.dataset.options)
+            );
+            document.getElementById("webauthn_response").value =
+                JSON.stringify(response);
+            button.form.requestSubmit();
+        });
+
+        on_click("add_webauthn", async button => {
+            const url = "/api/v1/auth/webauthn/registration";
+            const credential = await create_credential(await post(url));
+            await post(`${url}/verification`, {
+                credential,
+                nickname: document.getElementById("webauthn_nickname").value,
+            });
+            if (button.dataset.message) alert(button.dataset.message);
+            location.assign(button.dataset.nextPage);
         });
     });
 })();

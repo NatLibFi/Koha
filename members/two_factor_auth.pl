@@ -19,11 +19,14 @@ use Modern::Perl;
 
 use CGI qw(-utf8);
 
-use C4::Auth   qw( get_template_and_user );
+use C4::Auth   qw( get_session get_template_and_user );
+use C4::Log    qw( logaction );
 use C4::Output qw( output_and_exit output_html_with_http_headers );
 
 use Koha::Patrons;
 use Koha::Auth::TwoFactorAuth;
+use Koha::Auth::WebAuthn;
+use Koha::Policy::Patrons::TwoFactorAuth;
 
 my $cgi = CGI->new;
 
@@ -58,38 +61,53 @@ if ( !$patron || $patron->two_factor_policy->requirement eq 'disabled' ) {
     exit;
 }
 
-if ( !C4::Context->config('encryption_key') ) {
-    $template->param( missing_key => 1 );
-} else {
+# An unattended computer must not be enough to change how its user logs in
+my $session    = get_session( C4::Context->userenv->{session_id} );
+my $can_change = !$another_user && Koha::Policy::Patrons::TwoFactorAuth->is_recent_login($session);
 
-    if ( $op eq 'cud-disable-2FA' ) {
+if ( $op eq 'cud-disable-2FA' && ( $another_user || ( $can_change && $patron->two_factor_policy->can_disable ) ) ) {
 
-        $patron->reset_2fa();
+    $patron->reset_2fa();
 
-        if ( $patron->notice_email_address ) {
-            $patron->queue_notice(
-                {
-                    letter_params => {
-                        module      => 'members',
-                        letter_code => '2FA_DISABLE',
-                        branchcode  => $patron->branchcode,
-                        lang        => $patron->lang,
-                        tables      => {
-                            branches  => $patron->branchcode,
-                            borrowers => $patron->id
-                        },
+    if ( $patron->notice_email_address ) {
+        $patron->queue_notice(
+            {
+                letter_params => {
+                    module      => 'members',
+                    letter_code => '2FA_DISABLE',
+                    branchcode  => $patron->branchcode,
+                    lang        => $patron->lang,
+                    tables      => {
+                        branches  => $patron->branchcode,
+                        borrowers => $patron->id
                     },
-                    message_transports => ['email'],
-                }
-            );
-        }
+                },
+                message_transports => ['email'],
+            }
+        );
     }
+} elsif ( $op eq 'cud-remove-key' && $can_change ) {
+
+    my $credential = $patron->webauthn_credentials->find( scalar $cgi->param('webauthn_credential_id') );
+    if ( $credential && $patron->two_factor_policy->can_remove($credential) ) {
+        $credential->delete;
+        logaction( 'MEMBERS', 'REMOVE 2FA KEY', $patron->id, $credential->nickname )
+            if C4::Context->preference('BorrowersLog');
+    }
+} elsif ( $op eq 'cud-remove-codes' && $can_change ) {
+
+    $patron->secret(undef)->store if $patron->two_factor_policy->can_remove_codes;
 }
 
 $template->param(
-    another_user => $another_user,
-    op           => $op,
-    patron       => $patron,
+    another_user                => $another_user,
+    can_change                  => $can_change,
+    credentials                 => $patron->webauthn_credentials,
+    missing_key                 => !C4::Context->config('encryption_key'),
+    op                          => $op,
+    patron                      => $patron,
+    policy                      => $patron->two_factor_policy( { used_method => $session->param('2FA-method') } ),
+    webauthn_unavailable_reason => Koha::Auth::WebAuthn->unavailable_reason,
 );
 
 output_html_with_http_headers $cgi, $cookie, $template->output;
