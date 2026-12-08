@@ -36,12 +36,6 @@ my ( $template, $loggedinuser, $cookie ) = get_template_and_user(
     }
 );
 
-my $TwoFactorAuthentication = C4::Context->preference('TwoFactorAuthentication');
-if ( $TwoFactorAuthentication ne 'enabled' && $TwoFactorAuthentication ne 'enforced' ) {
-    print $cgi->redirect("/cgi-bin/koha/errors/404.pl");
-    exit;
-}
-
 my $op        = $cgi->param('op')             // '';
 my $patron_id = $cgi->param('borrowernumber') // '';
 
@@ -59,7 +53,7 @@ my $patron =
     ? Koha::Patrons->find($patron_id)
     : $logged_in_user;
 
-if ( !$patron ) {
+if ( !$patron || $patron->two_factor_policy->requirement eq 'disabled' ) {
     print $cgi->redirect("/cgi-bin/koha/errors/404.pl");
     exit;
 }

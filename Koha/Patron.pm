@@ -70,6 +70,7 @@ use Koha::Patron::Relationships;
 use Koha::Patron::Restrictions;
 use Koha::Patrons;
 use Koha::Plugins;
+use Koha::Policy::Patrons::TwoFactorAuth;
 use Koha::Recalls;
 use Koha::Result::Boolean;
 use Koha::Subscription::Routinglists;
@@ -1309,6 +1310,20 @@ sub set_password {
         if C4::Context->preference("BorrowersLog");
 
     return $self;
+}
+
+=head3 two_factor_policy
+
+my $policy = $patron->two_factor_policy;
+
+Returns the I<Koha::Policy::Patrons::TwoFactorAuth> object that tells what the patron needs to log in.
+
+=cut
+
+sub two_factor_policy {
+    my ($self) = @_;
+
+    return Koha::Policy::Patrons::TwoFactorAuth->new( { patron => $self } );
 }
 
 =head3 has_2fa_enabled

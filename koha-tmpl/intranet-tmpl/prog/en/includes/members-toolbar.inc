@@ -93,7 +93,7 @@
                         <a class="dropdown-item disabled" aria-disabled="true" id="patronflags" href="#">Set permissions</a>
                     </li>
                 [% END %]
-                [% IF ( Koha.Preference('TwoFactorAuthentication') == 'enforced' || Koha.Preference('TwoFactorAuthentication') == 'enabled' ) && ( logged_in_user.borrowernumber == patron.borrowernumber || logged_in_user.is_superlibrarian ) %]
+                [% IF patron.two_factor_policy.requirement != 'disabled' && ( logged_in_user.borrowernumber == patron.borrowernumber || logged_in_user.is_superlibrarian ) %]
                     <li><a class="dropdown-item" id="twofa" href="/cgi-bin/koha/members/two_factor_auth.pl?borrowernumber=[% patron.borrowernumber | uri %]">Manage two-factor authentication</a></li>
                 [% END %]
 

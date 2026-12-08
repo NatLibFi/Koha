@@ -96,7 +96,7 @@
                         </ul>
                     </div>
                 [% ELSE %]
-                    [% IF Koha.Preference('TwoFactorAuthentication') == 'enforced' %]
+                    [% IF patron.two_factor_policy.requirement == 'enforced' %]
                         <div>Two-factor authentication is mandatory to login. If you do not enable now it will be asked at your next login.</div>
                     [% END %]
 

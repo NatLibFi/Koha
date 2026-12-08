@@ -19,7 +19,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 54;
+use Test::More tests => 55;
 use Test::NoWarnings;
 use Test::Exception;
 use Test::Warn;
@@ -3594,6 +3594,22 @@ subtest 'is_anonymous' => sub {
 
     $schema->storage->txn_rollback;
 
+};
+
+subtest 'two_factor_policy() tests' => sub {
+    plan tests => 2;
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { auth_method => 'two-factor' } } );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
+
+    my $policy = $patron->two_factor_policy;
+    isa_ok( $policy, 'Koha::Policy::Patrons::TwoFactorAuth' );
+    is( $policy->next_step, 'additional-auth-needed', 'The policy is about this patron' );
+
+    $schema->storage->txn_rollback;
 };
 
 subtest 'has_2fa_enabled() tests' => sub {
