@@ -962,6 +962,7 @@ sub checkauth {
 
                 # The second factor is correct, the user is fully logged in!
                 $auth_state = 'completed';
+                $session->param( '2FA-method',            $used_method );
                 $session->param( 'waiting-for-2FA',       0 );
                 $session->param( 'waiting-for-2FA-setup', 0 );
 

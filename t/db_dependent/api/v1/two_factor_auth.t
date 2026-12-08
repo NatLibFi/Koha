@@ -17,7 +17,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 5;
+use Test::More tests => 6;
 use Test::NoWarnings;
 use Test::Mojo;
 use Test::MockModule;
@@ -190,6 +190,60 @@ subtest 'Prevent overwriting an existing secret' => sub {
     $patron = $patron->get_from_storage;
     is( $patron->auth_method, 'two-factor',     'auth_method is unchanged' );
     is( $patron->secret,      $original_secret, 'secret is unchanged' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'The patron has a passkey or security key' => sub {
+
+    plan tests => 24;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',              'enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
+
+    my $patron = $builder->build_object(
+        {
+            class => 'Koha::Patrons',
+            value => { flags => 4, auth_method => 'two-factor', secret => undef, email => 'ada@example.org' }
+        }
+    );
+
+    my $session = C4::Auth::get_session('');
+    $session->param( 'number',   $patron->id );
+    $session->param( 'id',       $patron->userid );
+    $session->param( 'ip',       $remote_address );
+    $session->param( 'lasttime', time );
+    $session->flush;
+
+    my $post = sub {
+        my ( $url, $form ) = @_;
+        my $tx = $t->ua->build_tx( POST => "/api/v1/auth/two-factor/registration$url", form => $form // {} );
+        $tx->req->cookies( { name => 'CGISESSID', value => $session->id } );
+        $tx->req->env( { REMOTE_ADDR => $remote_address } );
+        return $t->request_ok($tx);
+    };
+
+    foreach my $url ( q{}, '/', '/verification', '/verification/', '/email', '/email/verification' ) {
+        $post->($url)->status_is(401);
+    }
+
+    $session->param( '2FA-method', 'security_key' );
+    $session->flush;
+    my $secret32 = $post->(q{})->status_is(201)->tx->res->json->{secret32};
+    my $pin_code = Koha::Auth::TwoFactorAuth->new( { patron => $patron, secret32 => $secret32 } )->code;
+    $post->( '/verification', { secret32 => $secret32, pin_code => $pin_code } )->status_is(204);
+    is( $patron->get_from_storage->decoded_secret, $secret32, 'An app can be added after a login with the key' );
+
+    foreach my $url ( q{}, '/verification' ) {
+        $post->( $url, { secret32 => $secret32, pin_code => $pin_code } )->status_is(401);
+    }
+    is( $patron->get_from_storage->decoded_secret, $secret32, 'It is not replaced' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'disabled' );
+    $patron->set( { auth_method => 'password', secret => undef } )->store;
+    $post->(q{})->status_is(401);
 
     $schema->storage->txn_rollback;
 };

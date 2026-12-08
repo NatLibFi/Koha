@@ -1329,16 +1329,16 @@ sub webauthn_credentials {
 
 =head3 two_factor_policy
 
-my $policy = $patron->two_factor_policy;
+my $policy = $patron->two_factor_policy( { [ used_method => $method ] } );
 
 Returns the I<Koha::Policy::Patrons::TwoFactorAuth> object that tells what the patron needs to log in.
 
 =cut
 
 sub two_factor_policy {
-    my ($self) = @_;
+    my ( $self, $params ) = @_;
 
-    return Koha::Policy::Patrons::TwoFactorAuth->new( { patron => $self } );
+    return Koha::Policy::Patrons::TwoFactorAuth->new( { %{ $params // {} }, patron => $self } );
 }
 
 =head3 has_2fa_enabled
