@@ -878,6 +878,7 @@ INSERT INTO systempreferences ( `variable`, `value` ) VALUES
 ('TwoFactorAuthentication', 'disabled'),
 ('TwoFactorAuthenticationAsSuperlibrarian', 'inherit'),
 ('TwoFactorAuthenticationEmailFallback', '1'),
+('TwoFactorAuthenticationPasswordless', '0'),
 ('UNIMARCAuthorityField100','afrey50      ba0'),
 ('UNIMARCAuthorsFacetsSeparator',', '),
 ('UNIMARCField100Language','fre'),
