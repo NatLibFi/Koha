@@ -19,7 +19,7 @@ package Koha::Policy::Patrons::TwoFactorAuth;
 
 use Modern::Perl;
 
-use List::Util qw( first );
+use List::Util qw( any first );
 
 use C4::Context;
 
@@ -175,7 +175,7 @@ sub accepted_credentials {
 Returns true if this method can be added to the account. The password is enough for the first
 one only. Then one of them has to be used to log in before there can be another.
 
-A code is never replaced, two-factor authentication has to be reset for that.
+A code is never replaced, it has to be removed first.
 
 =cut
 
@@ -186,6 +186,54 @@ sub can_add {
     return 1 if !$self->_has_second_factor;
     return 0 if $method eq 'otp' && $self->accepts_code;
     return $self->{used_method} ? 1 : 0;
+}
+
+=head3 can_remove
+
+    if ( $policy->can_remove($credential) ) { ... }
+
+Returns true if the patron can log in without this passkey or security key. There has to be a code, or
+another one that has already been used: nobody is left with one that does not work. The last one is removed
+by disabling two-factor authentication.
+
+=cut
+
+sub can_remove {
+    my ( $self, $credential ) = @_;
+
+    return 1 if $self->accepts_code;
+    return ( any { $_->id != $credential->id } $self->_proven_credentials ) ? 1 : 0;
+}
+
+=head3 can_remove_codes
+
+    if ( $policy->can_remove_codes ) { ... }
+
+Returns true if the patron has set up codes and can log in without them, with a passkey or security key
+that has already been used.
+
+=cut
+
+sub can_remove_codes {
+    my ($self) = @_;
+
+    return $self->{patron}->secret && $self->_proven_credentials ? 1 : 0;
+}
+
+=head3 can_disable
+
+    if ( $policy->can_disable ) { ... }
+
+Returns true if patrons can disable two-factor authentication for themselves. Not if it is required:
+the password alone would then be enough to set it up again at the next login. A superlibrarian can
+still disable it for them.
+
+=cut
+
+sub can_disable {
+    my ($self) = @_;
+
+    return $self->requirement eq 'enabled' ? 1 : 0;
 }
 
 =head2 Internal methods
@@ -201,6 +249,18 @@ sub _has_second_factor {
     my ($self) = @_;
 
     return $self->{patron}->auth_method eq 'two-factor' || $self->{patron}->webauthn_credentials->count;
+}
+
+=head3 _proven_credentials
+
+Returns the passkeys and security keys that the patron has already logged in with.
+
+=cut
+
+sub _proven_credentials {
+    my ($self) = @_;
+
+    return grep { $_->last_used_date } $self->accepted_credentials->as_list;
 }
 
 1;

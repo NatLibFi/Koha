@@ -100,6 +100,20 @@ sub new {
     return bless { rp_id => $host, validator => Authen::WebAuthn->new( origin => $origin, rp_id => $host ) }, $class;
 }
 
+=head3 unavailable_reason
+
+    my $reason = Koha::Auth::WebAuthn->unavailable_reason;
+
+Returns the reason if credentials cannot be used, see L</new>, or undef if they can.
+
+=cut
+
+sub unavailable_reason {
+    my ($class) = @_;
+
+    return try { $class->new; undef } catch { $_->reason };
+}
+
 =head2 Instance methods
 
 =head3 rp_id

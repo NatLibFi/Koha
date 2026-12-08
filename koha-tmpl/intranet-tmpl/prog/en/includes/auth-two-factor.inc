@@ -38,3 +38,24 @@
         </fieldset>
     </div>
 [% END %]
+
+[% BLOCK login_again %]
+    <div class="alert alert-info">For security reasons, please <a href="/cgi-bin/koha/members/two_factor_auth.pl?logout.x=1">log in again</a> before you add another way to log in.</div>
+[% END %]
+
+[%# Adds a passkey or security key with js/webauthn.js, then goes to next_page. A message is shown before. %]
+[% BLOCK add_key_form %]
+    <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
+    <div id="webauthn_login_again" role="alert" hidden>[% PROCESS login_again %]</div>
+    <p>Confirm your login with your phone, your computer or a security key.</p>
+    <p>
+        <label for="webauthn_nickname">Name:</label>
+        <input type="text" id="webauthn_nickname" maxlength="255" />
+    </p>
+    <p class="hint">To recognize it later, for example "Key at the circulation desk".</p>
+    <fieldset class="action">
+        <button type="button" id="add_webauthn" class="btn btn-primary" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]" data-next-page="[% next_page | html %]" data-message="[% message | html %]"
+            ><i class="fa fa-key" aria-hidden="true"></i> Add a passkey or security key</button
+        >
+    </fieldset>
+[% END %]

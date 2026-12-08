@@ -314,7 +314,7 @@ SKIP: {
     };
 
     subtest "Disable" => sub {
-        plan tests => 6;
+        plan tests => 8;
 
         my $mainpage = $s->base_url . q|mainpage.pl|;
         $driver->get( $mainpage . q|?logout.x=1| );
@@ -325,6 +325,13 @@ SKIP: {
         $driver->find_element('//form[@id="loginform"]//input[@id="otp_token"]')->send_keys($code);
         $driver->find_element('//input[@type="submit"]')->click;
 
+        $driver->get( $s->base_url . q|members/two_factor_auth.pl| );
+        ok(
+            !@{ $driver->find_elements('//form[@id="two-factor-auth"]') },
+            'Two-factor authentication is enforced, the user cannot disable it'
+        );
+
+        C4::Context->set_preference( 'TwoFactorAuthentication', 'enabled' );
         $driver->get( $s->base_url . q|members/two_factor_auth.pl| );
 
         is(
@@ -343,6 +350,12 @@ SKIP: {
         );
 
         $driver->find_element('//form[@id="two-factor-auth"]//input[@type="submit"]')->click;
+        is(
+            $s->get_next_alert_text,
+            'Disable two-factor authentication? All passkeys, security keys and codes of this account will be removed.'
+        );
+        $driver->accept_alert;
+        $s->wait_for_element_visible('//div[@id="registration-status-disabled"]');
 
         is(
             $driver->find_element(
@@ -447,6 +460,8 @@ SKIP: {
 
             # Disable 2FA for the staff user
             $driver->find_element('//form[@id="two-factor-auth"]//input[@type="submit"]')->click;
+            $driver->accept_alert;
+            $s->wait_for_element_visible('//div[@id="registration-status-disabled"]');
 
             # Verify 2FA was disabled
             $staff_user = $staff_user->get_from_storage;

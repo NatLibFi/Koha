@@ -19,9 +19,10 @@
 
 use Modern::Perl;
 
+use Test::MockModule;
 use Test::MockObject;
 use Test::NoWarnings;
-use Test::More tests => 8;
+use Test::More tests => 11;
 
 use Koha::Database;
 use Koha::Policy::Patrons::TwoFactorAuth;
@@ -31,6 +32,10 @@ use t::lib::TestBuilder;
 
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
+
+# Which credentials work at the current address is tested in Koha/WebauthnCredentials.t
+my $credentials = Test::MockModule->new('Koha::WebauthnCredentials');
+$credentials->mock( 'filter_by_usable', sub { $_[0] } );
 
 subtest 'is_enabled' => sub {
 
@@ -149,6 +154,96 @@ subtest 'can_add' => sub {
         is( $policy->can_add('otp'),          $otp,          "Code: $name" );
         is( $policy->can_add('security_key'), $security_key, "Key: $name" );
     }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'can_disable' => sub {
+
+    plan tests => 3;
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 4 } } );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'enabled' );
+    ok( $patron->two_factor_policy->can_disable, 'It is up to the patron' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced' );
+    ok( !$patron->two_factor_policy->can_disable, 'It is required' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'enforced' );
+    ok( !$patron->set( { flags => 1 } )->store->two_factor_policy->can_disable, 'It is required for superlibrarians' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'can_remove' => sub {
+
+    plan tests => 6;
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { secret => undef } } );
+    my ( $credential, $another_credential ) = map {
+        $builder->build_object(
+            {
+                class => 'Koha::WebauthnCredentials',
+                value => { borrowernumber => $patron->id, last_used_date => $_ }
+            }
+        )
+    } '2026-12-09 08:00:00', undef;
+    my $policy = $patron->two_factor_policy;
+
+    ok( !$policy->can_remove($credential),        'The other one has never been used' );
+    ok( $policy->can_remove($another_credential), 'One that has never been used' );
+
+    $another_credential->last_used_date('2026-12-08 08:00:00')->store;
+    ok( $policy->can_remove($credential), 'Both have been used' );
+
+    $credentials->mock( 'filter_by_usable', sub { $_[0]->search( { webauthn_credential_id => $credential->id } ) } );
+    ok( !$policy->can_remove($credential),        'Not the last one that can be used' );
+    ok( $policy->can_remove($another_credential), 'One that cannot be used' );
+
+    $patron->secret('a secret');
+    ok( $policy->can_remove($credential), 'There is also a code' );
+    $credentials->mock( 'filter_by_usable', sub { $_[0] } );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'can_remove_codes' => sub {
+
+    plan tests => 5;
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { secret => 'a secret' } } );
+    my $policy = $patron->two_factor_policy;
+
+    ok( !$policy->can_remove_codes, 'There is nothing else' );
+
+    my $credential = $builder->build_object(
+        {
+            class => 'Koha::WebauthnCredentials',
+            value => { borrowernumber => $patron->id, last_used_date => undef }
+        }
+    );
+    ok( !$policy->can_remove_codes, 'There is a key, but it has never been used' );
+
+    $credential->last_used_date('2026-12-09 08:00:00')->store;
+    ok( $policy->can_remove_codes, 'There is also a key that has been used' );
+
+    $credentials->mock( 'filter_by_usable', sub { $_[0]->search( { webauthn_credential_id => undef } ) } );
+    ok( !$policy->can_remove_codes, 'The key cannot be used' );
+    $credentials->mock( 'filter_by_usable', sub { $_[0] } );
+
+    $patron->secret(undef);
+    ok( !$policy->can_remove_codes, 'There are no codes' );
 
     $schema->storage->txn_rollback;
 };
