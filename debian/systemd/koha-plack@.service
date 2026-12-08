@@ -7,6 +7,8 @@ Before=koha@%i.target
 After=koha-create-dirs@%i.service
 StartLimitIntervalSec=60
 StartLimitBurst=3
+# Successful stops replenish the start budget before the next start job.
+OnSuccess=koha-plack-reset-start-limit@%i.service
 
 [Service]
 Type=forking
