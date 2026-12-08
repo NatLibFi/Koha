@@ -876,6 +876,7 @@ INSERT INTO systempreferences ( `variable`, `value` ) VALUES
 ('TranslateNotices','0'),
 ('TrapHoldsOnOrder','1'),
 ('TwoFactorAuthentication', 'disabled'),
+('TwoFactorAuthenticationAsSuperlibrarian', 'inherit'),
 ('TwoFactorAuthenticationEmailFallback', '1'),
 ('UNIMARCAuthorityField100','afrey50      ba0'),
 ('UNIMARCAuthorsFacetsSeparator',', '),
