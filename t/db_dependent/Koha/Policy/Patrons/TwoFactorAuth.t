@@ -19,8 +19,9 @@
 
 use Modern::Perl;
 
+use Test::MockObject;
 use Test::NoWarnings;
-use Test::More tests => 5;
+use Test::More tests => 8;
 
 use Koha::Database;
 use Koha::Policy::Patrons::TwoFactorAuth;
@@ -47,6 +48,20 @@ subtest 'is_enabled' => sub {
     t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'enforced' );
     t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'disabled' );
     ok( Koha::Policy::Patrons::TwoFactorAuth->is_enabled, 'Superlibrarians need a second factor' );
+};
+
+subtest 'is_recent_login' => sub {
+
+    plan tests => 3;
+
+    my $age     = 0;
+    my $session = Test::MockObject->new->mock( ctime => sub { time - $age } );
+    ok( Koha::Policy::Patrons::TwoFactorAuth->is_recent_login($session), 'The user has just logged in' );
+
+    $age = Koha::Policy::Patrons::TwoFactorAuth::MAX_SESSION_AGE + 1;
+    ok( !Koha::Policy::Patrons::TwoFactorAuth->is_recent_login($session), 'Too long ago' );
+
+    ok( !Koha::Policy::Patrons::TwoFactorAuth->is_recent_login(undef), 'No session' );
 };
 
 subtest 'requirement and next_step' => sub {
@@ -95,6 +110,65 @@ subtest 'accepts_code' => sub {
 
     $patron->secret('a secret');
     ok( $patron->two_factor_policy->accepts_code, 'The patron has an app' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'can_add' => sub {
+
+    my @tests = (
+
+        # requirement  auth_method   secret    used     otp security_key
+        [ 'disabled', 'password',   undef,    undef,     0, 0 ],
+        [ 'disabled', 'two-factor', undef,    'passkey', 0, 0 ],
+        [ 'enabled',  'password',   undef,    undef,     1, 1 ],
+        [ 'enforced', 'password',   undef,    undef,     1, 1 ],
+        [ 'enabled',  'two-factor', undef,    undef,     0, 0 ],
+        [ 'enabled',  'two-factor', undef,    'passkey', 1, 1 ],
+        [ 'enabled',  'two-factor', 'secret', undef,     0, 0 ],
+        [ 'enabled',  'two-factor', 'secret', 'otp',     0, 1 ],
+    );
+
+    plan tests => 2 * @tests;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 4 } } );
+
+    foreach my $test (@tests) {
+        my ( $requirement, $auth_method, $secret, $used_method, $otp, $security_key ) = @$test;
+
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', $requirement );
+        $patron->set( { auth_method => $auth_method, secret => $secret } );
+        my $policy = $patron->two_factor_policy( { used_method => $used_method } );
+
+        my $name = join ', ', $requirement, $auth_method, $secret // 'no code',
+            'used: ' . ( $used_method // 'nothing' );
+        is( $policy->can_add('otp'),          $otp,          "Code: $name" );
+        is( $policy->can_add('security_key'), $security_key, "Key: $name" );
+    }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'auth_method has been changed, but the keys are still there' => sub {
+
+    plan tests => 2;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
+
+    my $patron =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 4, auth_method => 'password' } } );
+    $builder->build_object( { class => 'Koha::WebauthnCredentials', value => { borrowernumber => $patron->id } } );
+
+    my $policy = $patron->two_factor_policy;
+    is( $policy->next_step,          'additional-auth-needed', 'The password is not enough to log in' );
+    is( $policy->can_add('passkey'), 0,                        'The password is not enough to add another one' );
 
     $schema->storage->txn_rollback;
 };

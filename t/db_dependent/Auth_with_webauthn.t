@@ -91,7 +91,7 @@ sub build_staff_member {
 
 subtest 'Password and security key' => sub {
 
-    plan tests => 10;
+    plan tests => 11;
 
     $schema->storage->txn_begin;
 
@@ -113,6 +113,10 @@ subtest 'Password and security key' => sub {
         'Touching the key completes the login'
     );
     is( is_waiting($page), 0, 'The session does not wait any longer' );
+    is(
+        C4::Auth::get_session( $page->{sessionID} )->param('2FA-method'), 'security_key',
+        'The session knows what was used'
+    );
     ok( $credential->discard_changes->last_used_date, 'The key has been used' );
 
     $page = enter_password($patron);
@@ -187,7 +191,7 @@ subtest 'Responses that are not valid' => sub {
 
 subtest 'Code and security key' => sub {
 
-    plan tests => 6;
+    plan tests => 7;
 
     $schema->storage->txn_begin;
 
@@ -202,6 +206,7 @@ subtest 'Code and security key' => sub {
 
     my $code = Koha::Auth::TwoFactorAuth->new( { patron => $patron } )->code;
     is( request( $page->{sessionID}, otp_token => $code )->{logged_in_as}, $patron->userid, 'Login with the code' );
+    is( C4::Auth::get_session( $page->{sessionID} )->param('2FA-method'),  'otp', 'The session knows what was used' );
 
     $page = enter_password($patron);
     is(

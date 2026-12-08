@@ -23,6 +23,9 @@ use List::Util qw( first );
 
 use C4::Context;
 
+# How long after the login users can change how they log in, in seconds
+use constant MAX_SESSION_AGE => 15 * 60;
+
 # What can be required to log in, from the most lenient to the strictest
 my @REQUIREMENTS = qw( disabled enabled enforced );
 
@@ -39,6 +42,10 @@ Koha::Policy::Patrons::TwoFactorAuth - module to deal with the two-factor authen
     my $is_code_accepted = $patron->two_factor_policy->accepts_code;
     my $credentials      = $patron->two_factor_policy->accepted_credentials;
 
+    # The patron is logged in: can they add another security key?
+    my $policy = $patron->two_factor_policy( { used_method => $session->param('2FA-method') } );
+    if ( $policy->can_add('security_key') ) { ... }
+
 =head1 DESCRIPTION
 
 Tells what is needed from a patron to log in to the staff interface. It only decides, the second
@@ -50,13 +57,18 @@ factor itself is checked by L<Koha::Auth::TwoFactorAuth> and L<Koha::Auth::WebAu
 
 =head3 new
 
-    my $policy = Koha::Policy::Patrons::TwoFactorAuth->new( { patron => $patron } );
+    my $policy = Koha::Policy::Patrons::TwoFactorAuth->new(
+        { patron => $patron, [ used_method => $method ] } );
+
+The methods are I<otp> for a code, I<passkey> and I<security_key>, see L<Koha::WebauthnCredential>.
+I<used_method> is the one that was used in the current login. What the patron owns or has just added
+does not count.
 
 =cut
 
 sub new {
     my ( $class, $params ) = @_;
-    return bless { patron => $params->{patron} }, $class;
+    return bless { patron => $params->{patron}, used_method => $params->{used_method} }, $class;
 }
 
 =head3 is_enabled
@@ -70,6 +82,21 @@ Returns true if two-factor authentication is enabled for at least some staff mem
 sub is_enabled {
     return C4::Context->preference('TwoFactorAuthentication') ne 'disabled'
         || C4::Context->preference('TwoFactorAuthenticationAsSuperlibrarian') ne 'inherit';
+}
+
+=head3 is_recent_login
+
+    if ( Koha::Policy::Patrons::TwoFactorAuth->is_recent_login($session) ) { ... }
+
+Returns true if the user has just logged in. This is needed before they change how they log in: it must
+not be possible for somebody who finds an unattended computer.
+
+=cut
+
+sub is_recent_login {
+    my ( $class, $session ) = @_;
+
+    return $session && $session->ctime > time - MAX_SESSION_AGE ? 1 : 0;
 }
 
 =head2 Instance methods
@@ -108,7 +135,7 @@ sub next_step {
     my $requirement = $self->requirement;
 
     return 'completed'              if $requirement eq 'disabled';
-    return 'additional-auth-needed' if $self->{patron}->auth_method eq 'two-factor';
+    return 'additional-auth-needed' if $self->_has_second_factor;
     return $requirement eq 'enforced' ? 'setup-additional-auth-needed' : 'completed';
 }
 
@@ -139,6 +166,41 @@ sub accepted_credentials {
     my ($self) = @_;
 
     return $self->{patron}->webauthn_credentials->filter_by_usable;
+}
+
+=head3 can_add
+
+    if ( $policy->can_add($method) ) { ... }
+
+Returns true if this method can be added to the account. The password is enough for the first
+one only. Then one of them has to be used to log in before there can be another.
+
+A code is never replaced, two-factor authentication has to be reset for that.
+
+=cut
+
+sub can_add {
+    my ( $self, $method ) = @_;
+
+    return 0 if $self->requirement eq 'disabled';
+    return 1 if !$self->_has_second_factor;
+    return 0 if $method eq 'otp' && $self->accepts_code;
+    return $self->{used_method} ? 1 : 0;
+}
+
+=head2 Internal methods
+
+=head3 _has_second_factor
+
+Returns true if the password is not enough. This is only undone by I<reset_2fa> in L<Koha::Patron>, a
+patron import can change I<auth_method> and leave the passkeys and security keys.
+
+=cut
+
+sub _has_second_factor {
+    my ($self) = @_;
+
+    return $self->{patron}->auth_method eq 'two-factor' || $self->{patron}->webauthn_credentials->count;
 }
 
 1;

@@ -28,6 +28,10 @@ use Exception::Class (
         description => 'Passkeys cannot be used',
         fields      => ['reason'],
     },
+    'Koha::Exceptions::WebAuthn::NotAllowed' => {
+        isa         => 'Koha::Exceptions::WebAuthn',
+        description => 'The credential cannot be added to this account',
+    },
     'Koha::Exceptions::WebAuthn::VerificationFailed' => {
         isa         => 'Koha::Exceptions::WebAuthn',
         description => 'The response of the authenticator is not valid',
@@ -47,6 +51,10 @@ Generic WebAuthn exception
 =head2 Koha::Exceptions::WebAuthn::Unavailable
 
 Passkeys cannot be used on this server. The I<reason> is explained in L<Koha::Auth::WebAuthn>.
+
+=head2 Koha::Exceptions::WebAuthn::NotAllowed
+
+The credential cannot be added to this account, see I<can_add> in L<Koha::Policy::Patrons::TwoFactorAuth>.
 
 =head2 Koha::Exceptions::WebAuthn::VerificationFailed
 
