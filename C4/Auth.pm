@@ -963,7 +963,7 @@ sub checkauth {
                     if C4::Context->preference('AuthFailureLog');
 
                 my $failed_attempts = ( $session->param('2FA-failed-attempts') // 0 ) + 1;
-                if ( $failed_attempts >= Koha::Auth::TwoFactorAuth::MAX_FAILED_ATTEMPTS ) {
+                if ( $failed_attempts >= Koha::Auth::TwoFactorAuth->MAX_FAILED_ATTEMPTS ) {
 
                     # Too many wrong codes, a new login is required
                     $session->delete();
