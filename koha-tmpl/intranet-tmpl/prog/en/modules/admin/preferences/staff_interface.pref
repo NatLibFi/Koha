@@ -229,6 +229,15 @@ Staff interface:
                   "enforced_security_key": enforced (security key only)
             - "(<a href='/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=TwoFactorAuthentication'>TwoFactorAuthentication</a> above, for all staff members, takes priority if it is stricter)."
         -
+            - pref: TwoFactorAuthenticationPasswordless
+              choices:
+                  1: Allow
+                  0: "Don't allow"
+            - "staff members to log in without a password, with only a passkey or security key."
+            - "<br/>It is then two factors at once: the device, and the PIN, fingerprint or face that unlocks it. Staff members choose this when they add a passkey or security key. All others are used after the password."
+            - "<br/>This is not for shared computers: everybody who can unlock a computer can use the passkeys on it."
+            - "<br/>Two-factor authentication must be enabled or enforced, see <a href='/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=TwoFactorAuthentication'>TwoFactorAuthentication</a>."
+        -
             - pref: TwoFactorAuthenticationEmailFallback
               choices:
                   1: Allow
