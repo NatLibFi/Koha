@@ -429,7 +429,11 @@
                                         <option value="" selected="selected" class="menuheader">Any format</option>
                                         <option value="l-format:ta">Regular print</option>
                                         <option value="l-format:tb">Large print</option>
-                                        <option value="l-format:tc or l-format:fb">Braille</option>
+                                        [% IF Koha.Preference('SearchEngine') == 'Elasticsearch' %]
+                                            <option value='l-format:tc" OR "fb'>Braille</option>
+                                        [% ELSE %]
+                                            <option value="l-format:tc or l-format:fb">Braille</option>
+                                        [% END %]
                                         <option value="">-----------</option>
                                         <option value="l-format:sd">CD audio</option>
                                         <option value="l-format:ss">Cassette recording</option>
