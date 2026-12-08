@@ -161,6 +161,11 @@
         [% ELSE %]
             <option value="ctype:c">Catalogs</option>
         [% END %]
+        [% IF (limits.ctype.0 == 'd' ) %]
+            <option value="ctype:d" selected="selected">Dictionaries</option>
+        [% ELSE %]
+            <option value="ctype:d">Dictionaries</option>
+        [% END %]
         [% IF (limits.ctype.0 == 'e' ) %]
             <option value="ctype:e" selected="selected">Encyclopedias </option>
         [% ELSE %]
@@ -236,6 +241,11 @@
         [% ELSE %]
             <option value="ctype:t">Technical reports</option>
         [% END %]
+        [% IF (limits.ctype.0 == 'u' ) %]
+            <option value="ctype:u" selected="selected">Standards/specifications</option>
+        [% ELSE %]
+            <option value="ctype:u">Standards/specifications</option>
+        [% END %]
         [% IF (limits.ctype.0 == 'v' ) %]
             <option value="ctype:v" selected="selected">Legal cases and case notes</option>
         [% ELSE %]
@@ -246,10 +256,30 @@
         [% ELSE %]
             <option value="ctype:w">Law reports and digests</option>
         [% END %]
+        [% IF (limits.ctype.0 == 'y' ) %]
+            <option value="ctype:y" selected="selected">Yearbooks</option>
+        [% ELSE %]
+            <option value="ctype:y">Yearbooks</option>
+        [% END %]
         [% IF (limits.ctype.0 == 'z' ) %]
             <option value="ctype:z" selected="selected">Treaties </option>
         [% ELSE %]
             <option value="ctype:z">Treaties </option>
+        [% END %]
+        [% IF (limits.ctype.0 == '2' ) %]
+            <option value="ctype:2" selected="selected">Offprints</option>
+        [% ELSE %]
+            <option value="ctype:2">Offprints</option>
+        [% END %]
+        [% IF (limits.ctype.0 == '5' ) %]
+            <option value="ctype:5" selected="selected">Calendars</option>
+        [% ELSE %]
+            <option value="ctype:5">Calendars</option>
+        [% END %]
+        [% IF (limits.ctype.0 == '6' ) %]
+            <option value="ctype:6" selected="selected">Comics/graphic novels</option>
+        [% ELSE %]
+            <option value="ctype:6">Comics/graphic novels</option>
         [% END %]
         [% limits.delete( 'ctype' ) %]
     </select>
