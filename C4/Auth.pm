@@ -55,6 +55,7 @@ use Koha::Cash::Registers;
 use Koha::Desks;
 use Koha::Patrons;
 use Koha::Patron::Consents;
+use Koha::Policy::Patrons::TwoFactorAuth;
 use List::MoreUtils qw( any );
 use Encode;
 use C4::Auth_with_shibboleth qw( shib_ok get_login_shib login_shib_url logout_shib checkpw_shib );
@@ -888,11 +889,8 @@ sub checkauth {
 
     my $session;
     my $invalid_otp_token;
-    my $require_2FA = (
-        $type ne "opac"    # Only available for the staff interface
-            && C4::Context->preference('TwoFactorAuthentication') ne "disabled"
-        )                  # If "enabled" or "enforced"
-        ? 1 : 0;
+    my $require_2FA = $type ne "opac"    # Only available for the staff interface
+        && Koha::Policy::Patrons::TwoFactorAuth->is_enabled;
 
     # Basic authentication is incompatible with the use of Shibboleth,
     # as Shibboleth may return REMOTE_USER as a Shibboleth attribute,
@@ -1397,19 +1395,12 @@ sub checkauth {
         # Auth is completed unless an additional auth is needed
         if ($require_2FA) {
             my $patron = Koha::Patrons->find( { userid => $userid } );
-            if ( C4::Context->preference('TwoFactorAuthentication') eq "enforced"
-                && $patron->auth_method eq 'password' )
-            {
-                $auth_state = 'setup-additional-auth-needed';
-                $session->param( 'waiting-for-2FA-setup', 1 );
-                %info = ();    # We remove the warnings/errors we may have set incorrectly before
-            } elsif ( $patron->auth_method eq 'two-factor' ) {
+            $auth_state = $patron->two_factor_policy->next_step;
+            $session->param( 'waiting-for-2FA-setup', 1 ) if $auth_state eq 'setup-additional-auth-needed';
+            $session->param( 'waiting-for-2FA',       1 ) if $auth_state eq 'additional-auth-needed';
 
-                # Ask for the OTP token
-                $auth_state = 'additional-auth-needed';
-                $session->param( 'waiting-for-2FA', 1 );
-                %info = ();    # We remove the warnings/errors we may have set incorrectly before
-            }
+            # We remove the warnings/errors we may have set incorrectly before
+            %info = () if $auth_state ne 'completed';
         }
     }
 
@@ -1947,7 +1938,7 @@ sub check_cookie_auth {
                 }
 
                 C4::Context->set_userenv_from_session($session);
-                if ( C4::Context->preference('TwoFactorAuthentication') ne 'disabled' ) {
+                if ( Koha::Policy::Patrons::TwoFactorAuth->is_enabled ) {
                     return ( "additional-auth-needed", $session )
                         if $session->param('waiting-for-2FA');
 
