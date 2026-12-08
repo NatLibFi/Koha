@@ -183,9 +183,9 @@ __PACKAGE__->belongs_to(
     },
 );
 
-# Circulation logs carry the itemnumber in info, either as a legacy number
-# or in JSON. A SQL relationship makes the displayed barcode searchable
-# before pagination. Other modules may use info for unrelated identifiers.
+# Circulation logs carry the itemnumber in info. Cataloguing item logs use
+# object, with an item prefix in info to distinguish them from biblio logs.
+# The SQL relationship makes the item searchable before pagination.
 __PACKAGE__->belongs_to(
     "item",
     "Koha::Schema::Result::Item",
@@ -193,13 +193,18 @@ __PACKAGE__->belongs_to(
         my ($args) = @_;
         my $self_alias = $args->{self_alias};
         my $itemnumber = qq{
-            CASE WHEN $self_alias.module = 'CIRCULATION' THEN
-                CASE
-                    WHEN $self_alias.info REGEXP '^[[:space:]]*[0-9]+[[:space:]]*\$'
-                        THEN TRIM($self_alias.info)
-                    WHEN JSON_VALID($self_alias.info)
-                        THEN JSON_UNQUOTE(JSON_EXTRACT($self_alias.info, '\$.itemnumber'))
-                END
+            CASE
+                WHEN $self_alias.module = 'CATALOGUING'
+                    AND $self_alias.action IN ('ADD', 'MODIFY', 'RESTORE')
+                    AND $self_alias.info REGEXP '^item([[:space:]]|\$)'
+                    THEN $self_alias.object
+                WHEN $self_alias.module = 'CIRCULATION' THEN
+                    CASE
+                        WHEN $self_alias.info REGEXP '^[[:space:]]*[0-9]+[[:space:]]*\$'
+                            THEN TRIM($self_alias.info)
+                        WHEN JSON_VALID($self_alias.info)
+                            THEN JSON_UNQUOTE(JSON_EXTRACT($self_alias.info, '\$.itemnumber'))
+                    END
             END
         };
         return { "$args->{foreign_alias}.itemnumber" => { '=' => \$itemnumber } };
@@ -210,9 +215,21 @@ __PACKAGE__->belongs_to(
     },
 );
 
+=head2 koha_object_class
+
+Returns the class for a single action log entry.
+
+=cut
+
 sub koha_object_class {
     'Koha::ActionLog';
 }
+
+=head2 koha_objects_class
+
+Returns the class for an action log result set.
+
+=cut
 
 sub koha_objects_class {
     'Koha::ActionLogs';

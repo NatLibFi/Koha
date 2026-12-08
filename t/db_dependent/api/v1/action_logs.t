@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 7;
+use Test::More tests => 8;
 use Test::Mojo;
 
 use Mojo::JSON qw( encode_json );
@@ -249,6 +249,49 @@ subtest 'item embed (CIRCULATION)' => sub {
     $t->get_ok( "/api/v1/action_logs?module=CIRCULATION&action=RENEWAL" => { 'x-koha-embed' => 'item', %$auth } )
         ->status_is(200);
     is( $t->tx->res->json->[0]->{item}, undef, 'deleted item resolves to null' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'item embed (CATALOGUING)' => sub {
+    plan tests => 12;
+    $schema->storage->txn_begin;
+
+    my ( $librarian, undef, $password ) = build_fixtures();
+    my $headers = {
+        Authorization  => _basic( $librarian->userid, $password ),
+        'x-koha-embed' => 'item',
+    };
+    t::lib::Mocks::mock_preference( 'CataloguingLog', 1 );
+
+    my $item       = $builder->build_sample_item;
+    my $itemnumber = $item->itemnumber;
+    $item->itemnotes('Test item edit')->store;
+    logaction( 'CATALOGUING', 'RESTORE', $itemnumber, 'item', 'INTRANET', $item );
+
+    # Even a coincidentally matching ID is a bibliographic record here.
+    logaction( 'CATALOGUING', 'ADD', $itemnumber, 'biblio', 'INTRANET' );
+    logaction( 'CATALOGUING', 'DELETE', $itemnumber, 'item', 'INTRANET', $item );
+    my $url = "/api/v1/action_logs?module=CATALOGUING&object=$itemnumber";
+    $t->get_ok( $url => $headers )->status_is(200);
+
+    my %active = map { $_->{info} eq 'biblio' ? ( biblio => $_ ) : ( $_->{action} => $_ ) } @{ $t->tx->res->json };
+    for my $action (qw(ADD MODIFY RESTORE)) {
+        is( $active{$action}->{item}->{item_id}, $itemnumber, "$action embeds the item from the object ID" );
+    }
+    is( $active{MODIFY}->{item}->{biblio_id}, $item->biblionumber, 'The embed identifies the owning record' );
+    is( $active{biblio}->{item},              undef, 'A bibliographic log does not embed an item with the same ID' );
+    is( $active{DELETE}->{item},              undef, 'An earlier deletion does not link to a currently existing item' );
+
+    $item->delete;
+    $t->get_ok( $url => $headers )->status_is(200);
+    my @history = @{ $t->tx->res->json };
+    ok( ( grep { $_->{action} eq 'MODIFY' } @history ), 'The earlier modification is still in the log' );
+    is_deeply(
+        [ sort map { $_->{action} } grep { defined $_->{item} } @history ],
+        [],
+        'Neither the deletion nor earlier log entries embed the removed item'
+    );
 
     $schema->storage->txn_rollback;
 };
