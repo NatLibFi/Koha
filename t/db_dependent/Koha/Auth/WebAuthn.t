@@ -92,7 +92,7 @@ t::lib::Mocks::mock_preference( 'staffClientBaseURL', 'https://staff.example.org
 
 subtest 'registration_options() tests' => sub {
 
-    plan tests => 2;
+    plan tests => 4;
 
     $schema->storage->txn_begin;
 
@@ -119,6 +119,11 @@ subtest 'registration_options() tests' => sub {
         },
         'The browser can create a credential for the patron, but not on a key that already has one'
     );
+
+    $options = Koha::Auth::WebAuthn->new->registration_options(
+        { patron => $patron, session_id => $SESSION, security_key_only => 1 } );
+    is( $options->{authenticatorSelection}->{authenticatorAttachment}, 'cross-platform', 'Not on this computer' );
+    is_deeply( $options->{hints}, ['security-key'], 'Suggest a security key' );
 
     $schema->storage->txn_rollback;
 };

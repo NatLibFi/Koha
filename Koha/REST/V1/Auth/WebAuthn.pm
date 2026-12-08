@@ -56,9 +56,16 @@ sub registration {
 
     my $session = _recent_session($c) or return;
 
+    my $patron = $c->stash('koha.user');
+
     return try {
         my $options = Koha::Auth::WebAuthn->new->registration_options(
-            { patron => $c->stash('koha.user'), session_id => $session->id } );
+            {
+                patron            => $patron,
+                session_id        => $session->id,
+                security_key_only => !$patron->two_factor_policy->is_met_by('passkey'),
+            }
+        );
         return $c->render( status => 200, openapi => $options );
     } catch {
         _render_exception( $c, $_ );

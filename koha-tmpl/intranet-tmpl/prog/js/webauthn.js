@@ -73,8 +73,8 @@
         if (response.ok) return result;
 
         const error = new Error(result.error);
-        error.name = response.status === 401 ? "LoginRequired" : "ServerError";
-        if (response.status === 409) error.name = "InvalidStateError";
+        error.name =
+            response.status === 401 ? "login_required" : result.error_code;
         throw error;
     }
 
@@ -92,10 +92,13 @@
         if (error.name === "NotAllowedError") {
             return __("The request was cancelled or it has timed out.");
         }
-        if (error.name === "InvalidStateError") {
+        if (["InvalidStateError", "already_added"].includes(error.name)) {
             return __(
                 "You have already added this device or security key. Choose another one."
             );
+        }
+        if (error.name === "not_allowed") {
+            return __("This is not a hardware security key.");
         }
         return __("Something went wrong: %s").format(error.message);
     }
@@ -112,7 +115,7 @@
                 await action(button);
             } catch (error) {
                 button.disabled = false;
-                if (error.name === "LoginRequired") {
+                if (error.name === "login_required") {
                     document.getElementById("webauthn_login_again").hidden =
                         false;
                     return;

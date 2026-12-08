@@ -132,16 +132,18 @@ sub rp_id {
 
 =head3 registration_options
 
-    my $options = $webauthn->registration_options( { patron => $patron, session_id => $session_id } );
+    my $options = $webauthn->registration_options(
+        { patron => $patron, session_id => $session_id, [ security_key_only => 1 ] } );
 
 Returns the options to add a credential to the account of the patron. It will be used after the password,
-so it is enough to touch a security key.
+so it is enough to touch a security key. The browser suggests one if I<security_key_only> is set.
 
 =cut
 
 sub registration_options {
     my ( $self, $params ) = @_;
-    my $patron = $params->{patron};
+    my $patron            = $params->{patron};
+    my $security_key_only = $params->{security_key_only};
 
     return {
         rp   => { id => $self->{rp_id}, name => $self->{rp_id} },
@@ -153,8 +155,13 @@ sub registration_options {
         challenge              => Koha::WebauthnChallenges->issue( $params->{session_id} ),
         pubKeyCredParams       => [ map { +{ type => 'public-key', alg => $_ } } -7, -257 ],           # ES256, RS256
         excludeCredentials     => [ map { $_->descriptor } $patron->webauthn_credentials->as_list ],
-        authenticatorSelection => { residentKey => 'discouraged', userVerification => 'discouraged' },
-        attestation            => 'none',
+        authenticatorSelection => {
+            residentKey      => 'discouraged',
+            userVerification => 'discouraged',
+            ( $security_key_only ? ( authenticatorAttachment => 'cross-platform' ) : () ),
+        },
+        ( $security_key_only ? ( hints => ['security-key'] ) : () ),
+        attestation => 'none',
     };
 }
 

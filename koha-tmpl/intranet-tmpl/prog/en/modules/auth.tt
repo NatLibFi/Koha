@@ -305,12 +305,16 @@
                 </p>
             </form>
         [% ELSIF TwoFA_setup %]
-            [% UNLESS webauthn_unavailable_reason %]
+            [% IF !webauthn_unavailable_reason %]
                 <h2>Passkey or security key</h2>
                 [% PROCESS add_key_form next_page => '/cgi-bin/koha/mainpage.pl' message => t('The passkey or security key has been added. You will be redirected to the login screen.') %]
-                <h2>Authenticator app</h2>
+            [% ELSIF !policy.can_add('otp') %]
+                <div id="login_error">You need a passkey or security key to log in, but they cannot be used on this server. Please contact the Koha administrator.</div>
             [% END %]
-            [% PROCESS registration_form %]
+            [% IF policy.can_add('otp') %]
+                [% UNLESS webauthn_unavailable_reason %]<h2>Authenticator app</h2>[% END %]
+                [% PROCESS registration_form %]
+            [% END %]
         [% END %]
 
         [% IF ( nopermission ) %]

@@ -22,7 +22,7 @@ use Modern::Perl;
 use Test::MockModule;
 use Test::MockObject;
 use Test::NoWarnings;
-use Test::More tests => 11;
+use Test::More tests => 10;
 
 use Koha::Database;
 use Koha::Policy::Patrons::TwoFactorAuth;
@@ -37,15 +37,47 @@ my $builder = t::lib::TestBuilder->new;
 my $credentials = Test::MockModule->new('Koha::WebauthnCredentials');
 $credentials->mock( 'filter_by_usable', sub { $_[0] } );
 
+# Creates a staff member who owns these methods
+sub build_staff_member {
+    my %owned = map { $_ => 1 } @_;
+
+    my $patron = $builder->build_object(
+        {
+            class => 'Koha::Patrons',
+            value => {
+                flags       => 4,
+                auth_method => %owned      ? 'two-factor' : 'password',
+                secret      => $owned{otp} ? 'a secret'   : undef,
+            }
+        }
+    );
+
+    my %transports = ( passkey => 'internal', security_key => 'usb' );
+    foreach my $method ( grep { $owned{$_} } keys %transports ) {
+        $builder->build_object(
+            {
+                class => 'Koha::WebauthnCredentials',
+                value => {
+                    borrowernumber  => $patron->id,
+                    transports      => $transports{$method},
+                    backup_eligible => 0,
+                }
+            }
+        );
+    }
+
+    return $patron;
+}
+
 subtest 'is_enabled' => sub {
 
-    plan tests => 4;
+    plan tests => 6;
 
     t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
     t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'disabled' );
     ok( !Koha::Policy::Patrons::TwoFactorAuth->is_enabled, 'Nobody needs a second factor' );
 
-    for my $value (qw( enabled enforced )) {
+    for my $value (qw( enabled enforced enforced_passkey enforced_security_key )) {
         t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', $value );
         ok( Koha::Policy::Patrons::TwoFactorAuth->is_enabled, "A second factor can be needed when $value" );
     }
@@ -69,52 +101,69 @@ subtest 'is_recent_login' => sub {
     ok( !Koha::Policy::Patrons::TwoFactorAuth->is_recent_login(undef), 'No session' );
 };
 
-subtest 'requirement and next_step' => sub {
+subtest 'requirement, next_step and the accepted methods' => sub {
 
-    plan tests => 9;
+    my $ASK    = 'additional-auth-needed';
+    my $SET_UP = 'setup-additional-auth-needed';
+
+    my @logins = (
+
+        # requirement, what the patron owns, what was used in this login, next step, what can be used for it
+        [ 'disabled',              q{},                    q{},            'completed' ],
+        [ 'disabled',              'otp security_key',     q{},            'completed' ],
+        [ 'enabled',               q{},                    q{},            'completed' ],
+        [ 'enabled',               'otp',                  q{},            $ASK, 'otp' ],
+        [ 'enabled',               'otp passkey',          q{},            $ASK, 'otp passkey' ],
+        [ 'enabled',               'otp passkey',          'otp',          'completed' ],
+        [ 'enforced',              q{},                    q{},            $SET_UP ],
+        [ 'enforced',              'otp',                  q{},            $ASK, 'otp' ],
+        [ 'enforced',              'otp',                  'otp',          'completed' ],
+        [ 'enforced',              'security_key passkey', q{},            $ASK, 'passkey security_key' ],
+        [ 'enforced_passkey',      q{},                    q{},            $SET_UP ],
+        [ 'enforced_passkey',      'otp',                  q{},            $ASK, 'otp' ],
+        [ 'enforced_passkey',      'otp',                  'otp',          $SET_UP ],
+        [ 'enforced_passkey',      'otp passkey',          q{},            $ASK, 'passkey' ],
+        [ 'enforced_passkey',      'otp passkey',          'otp',          $ASK, 'passkey' ],
+        [ 'enforced_passkey',      'passkey',              'passkey',      'completed' ],
+        [ 'enforced_passkey',      'security_key passkey', q{},            $ASK, 'passkey security_key' ],
+        [ 'enforced_passkey',      'security_key',         'security_key', 'completed' ],
+        [ 'enforced_security_key', q{},                    q{},            $SET_UP ],
+        [ 'enforced_security_key', 'otp',                  q{},            $ASK, 'otp' ],
+        [ 'enforced_security_key', 'otp',                  'otp',          $SET_UP ],
+        [ 'enforced_security_key', 'otp passkey',          q{},            $ASK, 'passkey' ],
+        [ 'enforced_security_key', 'otp passkey',          'passkey',      $SET_UP ],
+        [ 'enforced_security_key', 'security_key passkey', q{},            $ASK, 'security_key' ],
+        [ 'enforced_security_key', 'security_key passkey', 'passkey',      $ASK, 'security_key' ],
+        [ 'enforced_security_key', 'security_key',         'security_key', 'completed' ],
+    );
+
+    plan tests => 2 * @logins + 1;
 
     $schema->storage->txn_begin;
 
     t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
 
-    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 4 } } );
-
-    my @logins = (
-
-        # requirement  auth_method     next step once the password has been checked
-        [ 'disabled', 'password',   'completed' ],
-        [ 'disabled', 'two-factor', 'completed' ],
-        [ 'enabled',  'password',   'completed' ],
-        [ 'enabled',  'two-factor', 'additional-auth-needed' ],
-        [ 'enforced', 'password',   'setup-additional-auth-needed' ],
-        [ 'enforced', 'two-factor', 'additional-auth-needed' ],
-    );
-
-    for my $login (@logins) {
-        my ( $requirement, $auth_method, $next_step ) = @$login;
+    foreach my $login (@logins) {
+        my ( $requirement, $owned, $used_method, $next_step, $accepted ) = @$login;
 
         t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', $requirement );
-        $patron->auth_method($auth_method);
+        my $patron = build_staff_member( split / /, $owned );
+        my $policy = $patron->two_factor_policy( { used_method => $used_method || undef } );
 
-        my $policy = $patron->two_factor_policy;
-        is( $policy->requirement, $requirement, "Required: $requirement" ) if $auth_method eq 'password';
-        is( $policy->next_step,   $next_step,   "$requirement, $auth_method" );
+        my $name = sprintf '%s, owned: %s, used: %s', $requirement, $owned || 'nothing', $used_method || 'nothing';
+        is( $policy->next_step, $next_step, "$name: $next_step" );
+
+        if ( $next_step eq $ASK ) {
+            my @accepted = map { $_->method } $policy->accepted_credentials->as_list;
+            push @accepted, 'otp' if $policy->accepts_code;
+            is( join( q{ }, sort @accepted ), $accepted, "Accepted: $accepted" );
+        } else {
+            is( $policy->requirement, $requirement, "Requirement: $requirement" );
+        }
     }
 
-    $schema->storage->txn_rollback;
-};
-
-subtest 'accepts_code' => sub {
-
-    plan tests => 2;
-
-    $schema->storage->txn_begin;
-
-    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { secret => undef } } );
-    ok( !$patron->two_factor_policy->accepts_code, 'The patron does not have an app' );
-
-    $patron->secret('a secret');
-    ok( $patron->two_factor_policy->accepts_code, 'The patron has an app' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
+    is( build_staff_member()->two_factor_policy->is_met_by('something else'), 0, 'An unknown method is never enough' );
 
     $schema->storage->txn_rollback;
 };
@@ -123,36 +172,41 @@ subtest 'can_add' => sub {
 
     my @tests = (
 
-        # requirement  auth_method   secret    used     otp security_key
-        [ 'disabled', 'password',   undef,    undef,     0, 0 ],
-        [ 'disabled', 'two-factor', undef,    'passkey', 0, 0 ],
-        [ 'enabled',  'password',   undef,    undef,     1, 1 ],
-        [ 'enforced', 'password',   undef,    undef,     1, 1 ],
-        [ 'enabled',  'two-factor', undef,    undef,     0, 0 ],
-        [ 'enabled',  'two-factor', undef,    'passkey', 1, 1 ],
-        [ 'enabled',  'two-factor', 'secret', undef,     0, 0 ],
-        [ 'enabled',  'two-factor', 'secret', 'otp',     0, 1 ],
+        # requirement, what the patron owns, what was used in this login, what can be added
+        [ 'disabled',              q{},            q{},            q{} ],
+        [ 'disabled',              'passkey',      'passkey',      q{} ],
+        [ 'enabled',               q{},            q{},            'security_key otp passkey' ],
+        [ 'enabled',               'passkey',      q{},            q{} ],
+        [ 'enabled',               'passkey',      'passkey',      'security_key otp passkey' ],
+        [ 'enabled',               'otp',          q{},            q{} ],
+        [ 'enabled',               'otp',          'otp',          'security_key passkey' ],
+        [ 'enforced',              q{},            q{},            'security_key otp passkey' ],
+        [ 'enforced_passkey',      q{},            q{},            'security_key passkey' ],
+        [ 'enforced_passkey',      'otp',          q{},            q{} ],
+        [ 'enforced_passkey',      'otp',          'otp',          'security_key passkey' ],
+        [ 'enforced_security_key', q{},            q{},            'security_key' ],
+        [ 'enforced_security_key', 'passkey',      q{},            q{} ],
+        [ 'enforced_security_key', 'passkey',      'passkey',      'security_key' ],
+        [ 'enforced_security_key', 'security_key', 'security_key', 'security_key' ],
     );
 
-    plan tests => 2 * @tests;
+    plan tests => scalar @tests;
 
     $schema->storage->txn_begin;
 
     t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
 
-    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 4 } } );
-
     foreach my $test (@tests) {
-        my ( $requirement, $auth_method, $secret, $used_method, $otp, $security_key ) = @$test;
+        my ( $requirement, $owned, $used_method, $can_add ) = @$test;
 
         t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', $requirement );
-        $patron->set( { auth_method => $auth_method, secret => $secret } );
-        my $policy = $patron->two_factor_policy( { used_method => $used_method } );
+        my $patron = build_staff_member( split / /, $owned );
+        my $policy = $patron->two_factor_policy( { used_method => $used_method || undef } );
 
-        my $name = join ', ', $requirement, $auth_method, $secret // 'no code',
-            'used: ' . ( $used_method // 'nothing' );
-        is( $policy->can_add('otp'),          $otp,          "Code: $name" );
-        is( $policy->can_add('security_key'), $security_key, "Key: $name" );
+        is(
+            join( q{ }, grep { $policy->can_add($_) } qw( security_key otp passkey ) ), $can_add,
+            sprintf '%s, owned: %s, used: %s', $requirement, $owned || 'nothing', $used_method || 'nothing'
+        );
     }
 
     $schema->storage->txn_rollback;
@@ -270,7 +324,7 @@ subtest 'auth_method has been changed, but the keys are still there' => sub {
 
 subtest 'requirement for superlibrarians' => sub {
 
-    plan tests => 13;
+    plan tests => 19;
 
     $schema->storage->txn_begin;
 
@@ -280,12 +334,15 @@ subtest 'requirement for superlibrarians' => sub {
     my @settings = (
 
         # for staff   for superlibrarians   what applies to them
-        [ 'disabled', 'inherit',  'disabled' ],
-        [ 'disabled', 'enforced', 'enforced' ],
-        [ 'enabled',  'inherit',  'enabled' ],
-        [ 'enabled',  'enforced', 'enforced' ],
-        [ 'enforced', 'inherit',  'enforced' ],
-        [ 'enforced', 'enforced', 'enforced' ],
+        [ 'disabled',              'inherit',               'disabled' ],
+        [ 'disabled',              'enforced',              'enforced' ],
+        [ 'enabled',               'inherit',               'enabled' ],
+        [ 'enabled',               'enforced',              'enforced' ],
+        [ 'enforced',              'inherit',               'enforced' ],
+        [ 'enforced',              'enforced',              'enforced' ],
+        [ 'enabled',               'enforced_security_key', 'enforced_security_key' ],
+        [ 'enforced_passkey',      'enforced',              'enforced_passkey' ],
+        [ 'enforced_security_key', 'enforced_passkey',      'enforced_security_key' ],
     );
 
     for my $setting (@settings) {

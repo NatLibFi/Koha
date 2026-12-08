@@ -19,7 +19,7 @@ use Modern::Perl;
 
 use JSON qw( encode_json );
 use Test::MockObject;
-use Test::More tests => 5;
+use Test::More tests => 6;
 
 use Test::NoWarnings;
 
@@ -218,6 +218,78 @@ subtest 'Code and security key' => sub {
     $page = enter_password($patron);
     is( request( $page->{sessionID}, otp_token => $code )->{invalid_otp_token}, 1, 'No code without a secret' );
     is( is_waiting($page),                                                      1, 'The login is not complete' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'Only some methods are sufficient' => sub {
+
+    plan tests => 17;
+
+    $schema->storage->txn_begin;
+
+    my $patron = build_staff_member();
+    $patron->encode_secret('nv4v65dpobpxgzldojsxiii')->store;
+    my $passkey = t::lib::Mocks::Authenticator->new( { transports => ['internal'] } );
+    my $key     = t::lib::Mocks::Authenticator->new;
+    my $code    = Koha::Auth::TwoFactorAuth->new( { patron => $patron } )->code;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced_passkey' );
+
+    my $page = enter_password($patron);
+    is( $page->{accepts_code}, 1, 'The patron has nothing better than a code' );
+    my $next_page = request( $page->{sessionID}, otp_token => $code );
+    is( $next_page->{TwoFA_setup}, 1, 'The code is not enough to log in, a passkey is needed' );
+    ok( $next_page->{policy}->can_add('passkey'), 'The patron can add one' );
+    is( is_waiting($page), 0, 'The second step is done' );
+    is(
+        ( C4::Auth::check_cookie_auth( $page->{sessionID}, undef ) )[0], 'setup-additional-auth-needed',
+        'The login is not complete'
+    );
+
+    $passkey->register($patron);
+    is(
+        ( C4::Auth::check_cookie_auth( $page->{sessionID}, undef ) )[0], 'setup-additional-auth-needed',
+        'It is not enough to own a passkey'
+    );
+
+    $page = enter_password($patron);
+    is( $page->{accepts_code}, 0, 'The patron has something better than a code' );
+    is( request( $page->{sessionID}, otp_token => $code )->{invalid_otp_token}, 1, 'The code is refused' );
+    is( is_waiting($page),                                                      1, 'The session still waits' );
+    $page = enter_password($patron);
+    is(
+        use_key( $page, $passkey->get( $page->{webauthn_options} ) )->{logged_in_as}, $patron->userid,
+        'The passkey completes the login'
+    );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced_security_key' );
+
+    $page      = enter_password($patron);
+    $next_page = use_key( $page, $passkey->get( $page->{webauthn_options} ) );
+    is( $next_page->{TwoFA_setup}, 1, 'The passkey is not enough to log in, a hardware key is needed' );
+    ok( $next_page->{policy}->can_add('security_key'), 'The patron can add one' );
+    ok( !$next_page->{policy}->can_add('passkey'),     'The patron cannot add another passkey' );
+
+    my $credential = $key->register($patron);
+    $page = enter_password($patron);
+    is_deeply(
+        $page->{webauthn_options}->{allowCredentials}, [ $credential->descriptor ],
+        'The browser is only asked for the hardware key'
+    );
+    is(
+        use_key( $page, $passkey->get( $page->{webauthn_options} ) )->{invalid_webauthn_response}, 1,
+        'The passkey is refused'
+    );
+    $logger->clear;
+    is( is_waiting($page), 1, 'The session still waits' );
+    $page = enter_password($patron);
+    is(
+        use_key( $page, $key->get( $page->{webauthn_options} ) )->{logged_in_as}, $patron->userid,
+        'The hardware key completes the login'
+    );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
 
     $schema->storage->txn_rollback;
 };

@@ -322,7 +322,7 @@ subtest 'checkauth() tests' => sub {
         $patron->auth_method('password')->store;
         ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
         is( $userid,                                                     $patron->userid, 'Succesful login' );
-        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), undef,           'Second auth not required' );
+        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), 0,               'Second auth not required' );
         logout($cgi);
 
         $patron->auth_method('two-factor')->store;
@@ -336,7 +336,7 @@ subtest 'checkauth() tests' => sub {
         $patron->auth_method('password')->store;
         ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
         is( $userid,                                                     $patron->userid, 'Succesful login' );
-        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), undef,           'Second auth not required' );
+        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), 0,               'Second auth not required' );
         logout($cgi);
 
         $patron->encode_secret('one_secret');

@@ -27,7 +27,12 @@ use C4::Context;
 use constant MAX_SESSION_AGE => 15 * 60;
 
 # What can be required to log in, from the most lenient to the strictest
-my @REQUIREMENTS = qw( disabled enabled enforced );
+my @REQUIREMENTS = qw( disabled enabled enforced enforced_passkey enforced_security_key );
+
+my %STRENGTH = ( otp => 1, passkey => 2, security_key => 3 );
+
+# Any second factor is enough for all other requirements
+my %MINIMUM_STRENGTH = ( enforced_passkey => $STRENGTH{passkey}, enforced_security_key => $STRENGTH{security_key} );
 
 =head1 NAME
 
@@ -105,8 +110,9 @@ sub is_recent_login {
 
     my $requirement = $policy->requirement;
 
-Returns what is required from the patron: I<disabled>, I<enabled> (it is up to the patron)
-or I<enforced>. For a superlibrarian it is the stricter of the two system preferences.
+Returns what is required from the patron: I<disabled>, I<enabled> (it is up to the patron),
+I<enforced>, I<enforced_passkey> (a passkey or a security key) or I<enforced_security_key>.
+For a superlibrarian it is the stricter of the two system preferences.
 
 =cut
 
@@ -120,12 +126,29 @@ sub requirement {
     return ( first { $preferences{$_} } reverse @REQUIREMENTS ) // 'enabled';
 }
 
+=head3 is_met_by
+
+    if ( $policy->is_met_by($method) ) { ... }
+
+Returns true if a login with this second factor is complete.
+
+=cut
+
+sub is_met_by {
+    my ( $self, $method ) = @_;
+
+    return ( $STRENGTH{$method} // 0 ) >= ( $MINIMUM_STRENGTH{ $self->requirement } // 1 ) ? 1 : 0;
+}
+
 =head3 next_step
 
     my $auth_state = $policy->next_step;
 
-Returns the state of the login once the password has been checked: I<completed>,
-I<additional-auth-needed> or I<setup-additional-auth-needed>.
+Returns the state of the login once the password or a second factor has been checked:
+I<completed>, I<additional-auth-needed> or I<setup-additional-auth-needed>.
+
+If the patron does not own what is required, the second factor that they own is needed before they
+can add a stronger one.
 
 =cut
 
@@ -133,10 +156,12 @@ sub next_step {
     my ($self) = @_;
 
     my $requirement = $self->requirement;
+    my $used_method = $self->{used_method};
 
-    return 'completed'              if $requirement eq 'disabled';
-    return 'additional-auth-needed' if $self->_has_second_factor;
-    return $requirement eq 'enforced' ? 'setup-additional-auth-needed' : 'completed';
+    return 'completed' if $requirement eq 'disabled' || $used_method && $self->is_met_by($used_method);
+    return 'additional-auth-needed'
+        if $self->_has_second_factor && ( !$used_method || $self->_accepted_methods );
+    return $requirement eq 'enabled' ? 'completed' : 'setup-additional-auth-needed';
 }
 
 =head3 accepts_code
@@ -150,7 +175,7 @@ Returns true if the patron can use a code for the second step, from an app or by
 sub accepts_code {
     my ($self) = @_;
 
-    return $self->{patron}->secret ? 1 : 0;
+    return ( any { $_ eq 'otp' } $self->_accepted_methods ) ? 1 : 0;
 }
 
 =head3 accepted_credentials
@@ -165,15 +190,20 @@ I<Koha::WebauthnCredentials> object.
 sub accepted_credentials {
     my ($self) = @_;
 
-    return $self->{patron}->webauthn_credentials->filter_by_usable;
+    my %is_accepted = map { $_ => 1 } $self->_accepted_methods;
+    my $credentials = $self->_usable_credentials;
+    my @ids         = map { $_->id } grep { $is_accepted{ $_->method } } $credentials->as_list;
+
+    return $credentials->search( { webauthn_credential_id => \@ids } );
 }
 
 =head3 can_add
 
     if ( $policy->can_add($method) ) { ... }
 
-Returns true if this method can be added to the account. The password is enough for the first
-one only. Then one of them has to be used to log in before there can be another.
+Returns true if this method can be added to the account. It has to meet the requirement. The password
+is enough for the first one only. Then one of them has to be used to log in before there can be
+another.
 
 A code is never replaced, it has to be removed first.
 
@@ -182,9 +212,9 @@ A code is never replaced, it has to be removed first.
 sub can_add {
     my ( $self, $method ) = @_;
 
-    return 0 if $self->requirement eq 'disabled';
+    return 0 if $self->requirement eq 'disabled' || !$self->is_met_by($method);
     return 1 if !$self->_has_second_factor;
-    return 0 if $method eq 'otp' && $self->accepts_code;
+    return 0 if $method eq 'otp' && $self->{patron}->secret;
     return $self->{used_method} ? 1 : 0;
 }
 
@@ -201,7 +231,7 @@ by disabling two-factor authentication.
 sub can_remove {
     my ( $self, $credential ) = @_;
 
-    return 1 if $self->accepts_code;
+    return 1 if $self->{patron}->secret;
     return ( any { $_->id != $credential->id } $self->_proven_credentials ) ? 1 : 0;
 }
 
@@ -251,6 +281,34 @@ sub _has_second_factor {
     return $self->{patron}->auth_method eq 'two-factor' || $self->{patron}->webauthn_credentials->count;
 }
 
+=head3 _accepted_methods
+
+Returns the methods to ask for in the second step: all that the patron owns and that meet the
+requirement. If none of them does, it is the strongest one, unless a method has been used already.
+
+=cut
+
+sub _accepted_methods {
+    my ($self) = @_;
+
+    my %owned = map { $_->method => 1 } $self->_usable_credentials->as_list;
+    $owned{otp} = 1 if $self->{patron}->secret;
+
+    my @methods = sort { $STRENGTH{$b} <=> $STRENGTH{$a} } keys %owned;
+
+    return grep { $self->is_met_by($_) || ( $_ eq $methods[0] && !$self->{used_method} ) } @methods;
+}
+
+=head3 _usable_credentials
+
+=cut
+
+sub _usable_credentials {
+    my ($self) = @_;
+
+    return $self->{patron}->webauthn_credentials->filter_by_usable;
+}
+
 =head3 _proven_credentials
 
 Returns the passkeys and security keys that the patron has already logged in with.
@@ -260,7 +318,7 @@ Returns the passkeys and security keys that the patron has already logged in wit
 sub _proven_credentials {
     my ($self) = @_;
 
-    return grep { $_->last_used_date } $self->accepted_credentials->as_list;
+    return grep { $_->last_used_date } $self->_usable_credentials->as_list;
 }
 
 1;

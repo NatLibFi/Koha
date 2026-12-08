@@ -250,6 +250,10 @@
                 type: object
             authenticatorSelection:
               type: object
+            hints:
+              type: array
+              items:
+                type: string
             attestation:
               type: string
           additionalProperties: false
