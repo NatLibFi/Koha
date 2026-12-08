@@ -210,6 +210,29 @@ __PACKAGE__->belongs_to(
 # Created by DBIx::Class::Schema::Loader v0.07052 @ 2026-12-08 09:35:29
 # DO NOT MODIFY THIS OR ANYTHING ABOVE! md5sum:smieh746s+jgFR09QORaaQ
 
+__PACKAGE__->add_columns(
+    '+backup_eligible' => { is_boolean => 1 },
+    '+passwordless'    => { is_boolean => 1 },
+);
 
-# You can replace this text with custom code or comments, and it will be preserved on regeneration
+=head2 koha_object_class
+
+Returns the Koha Object class name for this result class
+
+=cut
+
+sub koha_object_class {
+    return 'Koha::WebauthnCredential';
+}
+
+=head2 koha_objects_class
+
+Returns the Koha Objects class name for this result class
+
+=cut
+
+sub koha_objects_class {
+    return 'Koha::WebauthnCredentials';
+}
+
 1;
