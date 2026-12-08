@@ -453,7 +453,7 @@
 
         [% IF Koha.Preference('UseCashRegisters') %]
             [% IF Koha.Preference('RequireCashRegister') %]
-                const cash_register_rule = { required: true; }
+                const cash_register_rule = { required: true };
             [% ELSE %]
                 const cash_register_rule = {
                     required: function() {
