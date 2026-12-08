@@ -75,5 +75,24 @@ __PACKAGE__->set_primary_key("challenge");
 # DO NOT MODIFY THIS OR ANYTHING ABOVE! md5sum:H0q6FkfE+hm+Q5m1ZYeVJQ
 
 
-# You can replace this text with custom code or comments, and it will be preserved on regeneration
+=head2 koha_object_class
+
+Returns the Koha Object class name for this result class
+
+=cut
+
+sub koha_object_class {
+    return 'Koha::WebauthnChallenge';
+}
+
+=head2 koha_objects_class
+
+Returns the Koha Objects class name for this result class
+
+=cut
+
+sub koha_objects_class {
+    return 'Koha::WebauthnChallenges';
+}
+
 1;

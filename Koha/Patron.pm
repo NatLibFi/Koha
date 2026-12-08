@@ -76,6 +76,7 @@ use Koha::Result::Boolean;
 use Koha::Subscription::Routinglists;
 use Koha::Token;
 use Koha::Virtualshelves;
+use Koha::WebauthnCredentials;
 
 use base qw(Koha::Object);
 
@@ -1310,6 +1311,20 @@ sub set_password {
         if C4::Context->preference("BorrowersLog");
 
     return $self;
+}
+
+=head3 webauthn_credentials
+
+my $credentials = $patron->webauthn_credentials;
+
+Returns the passkeys and security keys of the patron as a I<Koha::WebauthnCredentials> object.
+
+=cut
+
+sub webauthn_credentials {
+    my ($self) = @_;
+
+    return Koha::WebauthnCredentials->_new_from_dbic( scalar $self->_result->webauthn_credentials );
 }
 
 =head3 two_factor_policy
