@@ -75,20 +75,18 @@ sub patron {
 
     my $item = $log->item;
 
-Returns the related I<Koha::Item> for a CIRCULATION log entry, or I<undef>.
+Returns the related I<Koha::Item> for a CIRCULATION or CATALOGUING log
+entry, or I<undef> when the row has no related current item.
 
-The itemnumber is not stored in a dedicated column; it lives inside the
-C<info> field, which for circulation is either a JSON payload carrying an
-C<itemnumber> key (ISSUE, RENEWAL) or a bare itemnumber string (RETURN).
-Returns I<undef> for non-circulation rows, when no itemnumber can be
-derived, or when the item has since been deleted.
+Circulation logs carry the itemnumber in C<info>. Cataloguing logs use
+C<object> for item additions, modifications and restorations whose C<info>
+identifies them as item logs. A deletion stays historical, even if the
+item has since been restored.
 
 =cut
 
 sub item {
     my ($self) = @_;
-
-    return unless ( $self->module // q{} ) eq 'CIRCULATION';
 
     my $rs = $self->_result->item;
     return unless $rs;
