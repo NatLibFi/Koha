@@ -89,11 +89,15 @@ sub process {
 
     my $counter_file;
     if ( $args->{file_content} ) {
+
+        # Restore the uploaded octets after JSON decoding, so DBI does not encode them as text.
+        my $file_content = $args->{file_content};
+        utf8::downgrade($file_content);
         my $counter_files_rs = $ud_provider->counter_files(
             [
                 {
                     usage_data_provider_id => $ud_provider->erm_usage_data_provider_id,
-                    file_content           => $args->{file_content},
+                    file_content           => $file_content,
                     date_uploaded          => POSIX::strftime( "%Y%m%d%H%M%S", localtime ),
                     filename               => $ud_provider->name,
                 }
