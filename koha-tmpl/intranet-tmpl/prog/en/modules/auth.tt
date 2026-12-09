@@ -5,6 +5,7 @@
 [% USE Desks %]
 [% USE Categories %]
 [% USE Registers %]
+[% USE To %]
 [% USE AuthClient %]
 [% USE AdditionalContents %]
 [% PROCESS 'i18n.inc' %]
@@ -121,6 +122,8 @@
             <div id="login_error"><strong>Error: </strong>Too many invalid two-factor codes. Please log in again.</div>
         [% ELSIF invalid_username_or_password %]
             <div id="login_error"><strong>Error: </strong>Invalid username or password</div>
+        [% ELSIF invalid_passkey %]
+            <div id="login_error"><strong>Error: </strong>You cannot log in with this passkey or security key alone. Please enter your username and password.</div>
         [% ELSIF is_anonymous_patron %]
             <div id="login_error"><strong>Error: </strong>You can't log in as the anonymous patron!</div>
         [% END %]
@@ -160,7 +163,7 @@
                 <p>If you do not have an external account, but do have a local account, you can still log in: </p>
             [% END # /IF  identity_providers.size %]
 
-            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" class="validated">
+            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" class="validated [% IF passkey_login %]login-options[% END %]">
                 [% INCLUDE 'csrf-token.inc' %]
                 <input type="hidden" name="login_op" value="cud-login" />
                 <input type="hidden" name="koha_login_context" value="intranet" />
@@ -169,6 +172,9 @@
                     [% NEXT IF INPUT.name == "koha_login_context" %]
                     [% NEXT IF INPUT.name == "branch" %]
                     <input type="hidden" name="[% INPUT.name | html %]" value="[% INPUT.value | html %]" />
+                [% END %]
+                [% IF passkey_login && !IndependentBranches %]
+                    <div class="login-library">[% PROCESS library_fields tabindex = 1 %]</div>
                 [% END %]
                 <p>
                     <label for="userid">Username:</label>
@@ -179,11 +185,11 @@
                     <input type="password" name="login_password" id="password" class="input" value="" size="20" tabindex="2" autocomplete="off" />
                 </p>
 
-                [% UNLESS IndependentBranches %]
+                [% BLOCK library_fields %]
                     <p class="mb-1">
                         [% IF Koha.Preference('ForceLibrarySelection') %]
                             <label for="set-library-branch" class="required">Library:</label>
-                            <select name="branch" id="set-library-branch" class="input" tabindex="3" required="required">
+                            <select name="branch" id="set-library-branch" class="input" tabindex="[% tabindex | html %]" required="required">
                                 <option value=""></option>
                                 [% FOREACH l IN Branches.all( unfiltered => 1 ip_limit => 1 ) %]
                                     <option value="[% l.branchcode | html %]">[% l.branchname | html %]</option>
@@ -192,7 +198,7 @@
                             </select>
                         [% ELSE %]
                             <label for="set-library-branch">Library:</label>
-                            <select name="branch" id="set-library-branch" class="input" tabindex="3">
+                            <select name="branch" id="set-library-branch" class="input" tabindex="[% tabindex | html %]">
                                 <option value="">My library</option>
                                 [% FOREACH l IN Branches.all( unfiltered => 1 ip_limit => 1 ) %]
                                     <option value="[% l.branchcode | html %]">[% l.branchname | html %]</option>
@@ -203,7 +209,7 @@
 
                     <p class="small mb-2" hidden>
                         <label for="remember-library-checkbox">
-                            <input type="checkbox" id="remember-library-checkbox" data-remember-select="set-library-branch" data-remember-key="library" tabindex="3" />
+                            <input type="checkbox" id="remember-library-checkbox" data-remember-select="set-library-branch" data-remember-key="library" tabindex="[% tabindex | html %]" />
                             Remember library in this browser
                         </label>
                     </p>
@@ -215,7 +221,7 @@
                     [% IF Koha.Preference('UseCirculationDesks') && Desks.all %]
                         <p>
                             <label for="set-library-desk_id">Desk:</label>
-                            <select name="desk_id" id="set-library-desk_id" class="input" tabindex="3">
+                            <select name="desk_id" id="set-library-desk_id" class="input" tabindex="[% tabindex | html %]">
                                 <option id="nodesk" value="">---</option>
                                 [% FOREACH d IN Desks.all %]
                                     <option class="[% d.branchcode | html %]" value="[% d.desk_id | html %]" disabled>[% d.desk_name | html %]</option>
@@ -224,7 +230,7 @@
                         </p>
                         <p class="small" hidden>
                             <label for="remember-desk-checkbox">
-                                <input type="checkbox" id="remember-desk-checkbox" data-remember-select="set-library-desk_id" data-remember-key="desk" tabindex="3" />
+                                <input type="checkbox" id="remember-desk-checkbox" data-remember-select="set-library-desk_id" data-remember-key="desk" tabindex="[% tabindex | html %]" />
                                 Remember desk in this browser
                             </label>
                         </p>
@@ -233,21 +239,34 @@
                     [% IF Koha.Preference('UseCashRegisters') && Registers.all().size %]
                         <p>
                             <label for="set-library-register_id">Cash register:</label>
-                            <select name="register_id" id="set-library-register_id" class="input" tabindex="4">
+                            <select name="register_id" id="set-library-register_id" class="input" tabindex="[% tabindex | html %]">
                                 <option id="noregister" value="" selected="selected">Library default</option>
                                 [% PROCESS options_for_registers registers => Registers.all() %]
                             </select>
                         </p>
                         <p class="small" hidden>
                             <label for="remember-register-checkbox">
-                                <input type="checkbox" id="remember-register-checkbox" data-remember-select="set-library-register_id" data-remember-key="register" tabindex="4" />
+                                <input type="checkbox" id="remember-register-checkbox" data-remember-select="set-library-register_id" data-remember-key="register" tabindex="[% tabindex | html %]" />
                                 Remember cash register in this browser
                             </label>
                         </p>
                     [% END %]
                 [% END %]
+                [% UNLESS IndependentBranches || passkey_login %]
+                    [% PROCESS library_fields tabindex = 3 %]
+                [% END %]
 
                 <p class="submit"><input id="submit-button" type="submit" class="btn btn-primary" value="Log in" tabindex="4" /></p>
+                [% IF passkey_login %]
+                    <p class="login-or">[% tp('Between two ways to log in', 'or') | html %]</p>
+                    <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
+                    <input type="hidden" name="login_passkey" id="login_passkey" value="" />
+                    <p>
+                        <button type="button" id="log_in_with_passkey" class="btn btn-default" tabindex="5" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]"
+                            ><i class="fa fa-key" aria-hidden="true"></i> Use a passkey or security key</button
+                        >
+                    </p>
+                [% END %]
             </form>
 
             [% IF ( casAuthentication ) %]
@@ -272,7 +291,7 @@
                 [% END %]
             [% END %]
         [% ELSIF TwoFA_prompt %]
-            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" autocomplete="off">
+            <form action="[% script_name | html %]" method="post" name="loginform" id="loginform" class="[% IF webauthn_options %]login-options[% END %]" autocomplete="off">
                 [% INCLUDE 'csrf-token.inc' %]
                 <input type="hidden" name="login_op" value="cud-login" />
                 <input type="hidden" name="koha_login_context" value="intranet" />
@@ -284,24 +303,55 @@
                 [% END %]
                 [% IF invalid_otp_token %]
                     <div id="login_error">Invalid two-factor code</div>
+                [% ELSIF invalid_webauthn_response %]
+                    <div id="login_error">The passkey or security key could not be verified</div>
+                [% ELSIF !webauthn_options && !accepts_code %]
+                    <div id="login_error">None of your passkeys or security keys can be used at this address. Please contact the Koha administrator.</div>
                 [% END %]
 
-                <div id="email_error" class="alert alert-warning" style="display: none;"></div>
-                <div id="email_success" class="alert alert-info" style="display: none;"></div>
-                <p>
-                    <label for="otp_token">Two-factor authentication code:</label>
-                    <input type="text" name="otp_token" id="otp_token" class="input focus" value="" size="20" tabindex="1" autocomplete="one-time-code" inputmode="numeric" autocapitalize="off" />
-                </p>
-                <p>
-                    <input type="submit" id="submit-button" class="btn btn-primary" value="Verify code" />
-                    [% IF Koha.Preference('TwoFactorAuthenticationEmailFallback') %]
-                        <a class="send_otp" id="send_otp" href="#">Send the code by email</a>
+                [% IF webauthn_options %]
+                    <p>One more step: confirm that it is you.</p>
+                    <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
+                    <input type="hidden" name="webauthn_response" id="webauthn_response" value="" />
+                    <p>
+                        <button type="button" id="use_webauthn" class="btn btn-primary focus" data-options="[% To.json(webauthn_options) | html %]" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]"
+                            ><i class="fa fa-key" aria-hidden="true"></i> Use a passkey or security key</button
+                        >
+                    </p>
+                    [% IF accepts_code %]
+                        <p class="login-or">[% tp('Between two ways to log in', 'or') | html %]</p>
+                    [% END %]
+                [% END %]
+
+                [% IF accepts_code %]
+                    <div id="email_error" class="alert alert-warning" style="display: none;"></div>
+                    <div id="email_success" class="alert alert-info" style="display: none;"></div>
+                    <p>
+                        <label for="otp_token">Two-factor authentication code:</label>
+                        <input type="text" name="otp_token" id="otp_token" class="input [% UNLESS webauthn_options %]focus[% END %]" value="" size="20" tabindex="1" autocomplete="one-time-code" inputmode="numeric" autocapitalize="off" />
+                    </p>
+                [% END %]
+                <p class="login-actions">
+                    [% IF accepts_code %]
+                        <input type="submit" id="submit-button" class="btn [% IF webauthn_options %]btn-default[% ELSE %]btn-primary[% END %]" value="Verify code" />
+                        [% IF Koha.Preference('TwoFactorAuthenticationEmailFallback') %]
+                            <a class="send_otp" id="send_otp" href="#">Send the code by email</a>
+                        [% END %]
                     [% END %]
                     <a class="cancel" id="logout" href="/cgi-bin/koha/mainpage.pl?logout.x=1">Cancel</a>
                 </p>
             </form>
         [% ELSIF TwoFA_setup %]
-            [% PROCESS registration_form %]
+            [% IF !webauthn_unavailable_reason %]
+                <h2>Passkey or security key</h2>
+                [% PROCESS add_key_form next_page => '/cgi-bin/koha/mainpage.pl' message => t('The passkey or security key has been added. You will be redirected to the login screen.') %]
+            [% ELSIF !policy.can_add('otp') %]
+                <div id="login_error">You need a passkey or security key to log in, but they cannot be used on this server. Please contact the Koha administrator.</div>
+            [% END %]
+            [% IF policy.can_add('otp') %]
+                [% UNLESS webauthn_unavailable_reason %]<h2>Authenticator app</h2>[% END %]
+                [% PROCESS registration_form %]
+            [% END %]
         [% END %]
 
         [% IF ( nopermission ) %]
@@ -314,6 +364,9 @@
 [% MACRO jsinclude BLOCK %]
     [% Asset.js("js/show-password-toggle.js") | $raw %]
     [% Asset.js("js/staff-login-selections.js") | $raw %]
+    [% IF passkey_login || webauthn_options || TwoFA_setup %]
+        [% Asset.js("js/webauthn.js") | $raw %]
+    [% END %]
     <script nonce="[% Koha.CSPNonce | $raw %]" data-tt-allowed="true">
         const notice_email_address_missing = [% !notice_email_address ? 1 : 0 | html %];
     </script>

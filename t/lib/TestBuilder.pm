@@ -530,6 +530,7 @@ sub _gen_type {
         text       => \&_gen_text,
         mediumtext => \&_gen_text,
         longtext   => \&_gen_text,
+        varbinary  => \&_gen_text,
 
         set  => \&_gen_set_enum,
         enum => \&_gen_set_enum,

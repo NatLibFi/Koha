@@ -38,3 +38,37 @@
         </fieldset>
     </div>
 [% END %]
+
+[% BLOCK login_again %]
+    <div class="alert alert-info">For security reasons, please <a href="/cgi-bin/koha/members/two_factor_auth.pl?logout.x=1">log in again</a> before you add another way to log in.</div>
+[% END %]
+
+[%# Adds a passkey or security key with js/webauthn.js, then goes to next_page. A message is shown before. Needs the policy of the patron. %]
+[% BLOCK add_key_form %]
+    <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
+    <div id="webauthn_login_again" role="alert" hidden>[% PROCESS login_again %]</div>
+    [% IF !policy.is_met_by('passkey') %]
+        <p>You need a hardware security key to log in. A passkey on a phone or computer is not enough.</p>
+    [% ELSIF !policy.is_met_by('otp') %]
+        <p>You need your phone, your computer or a security key to confirm your login. A code is not enough.</p>
+    [% ELSE %]
+        <p>Confirm your login with your phone, your computer or a security key.</p>
+    [% END %]
+    <p>
+        <label for="webauthn_nickname">Name:</label>
+        <input type="text" id="webauthn_nickname" maxlength="255" />
+    </p>
+    <p class="hint">To recognize it later, for example "Key at the circulation desk".</p>
+    [% IF policy.is_passkey_login_available %]
+        <p>
+            <label for="webauthn_passwordless"><input type="checkbox" id="webauthn_passwordless" checked="checked" /> Log in without a password</label>
+        </p>
+        <p class="hint">A PIN, a fingerprint or your face replaces the password. This is quicker, and nobody can watch you type the password.</p>
+        <p class="hint">Clear the check mark if other people can unlock the device, for example a shared computer. You will then always need your password too.</p>
+    [% END %]
+    <fieldset class="action">
+        <button type="button" id="add_webauthn" class="btn btn-primary" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]" data-next-page="[% next_page | html %]" data-message="[% message | html %]"
+            ><i class="fa fa-key" aria-hidden="true"></i> Add a passkey or security key</button
+        >
+    </fieldset>
+[% END %]

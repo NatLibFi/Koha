@@ -216,10 +216,33 @@ Staff interface:
         -
             - pref: TwoFactorAuthentication
               choices:
+                  "enforced_security_key": Enforce (security key only)
+                  "enforced_passkey": Enforce (passkey or security key)
                   "enforced": Enforce
                   "enabled": Enable
                   "disabled": "Don't enable"
-            - two-factor authentication (2FA) for staff members.
+            - "two-factor authentication (2FA) for staff members. A change applies from the next login of each staff member. Before you enforce a passkey or security key, add one to your own account."
+            - "<br/>A passkey on a phone or computer can be copied to other devices, a hardware security key cannot. Koha relies on what the key and the browser tell about it, it does not check the model of the key."
+            - "<br/>Passkeys and security keys belong to the host name in <a href='/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=staffClientBaseURL'>staffClientBaseURL</a>, all of them stop working if it changes."
+            - "<br/>If you can no longer log in, use <code>misc/admin/reset_2fa.pl</code> to reset two-factor authentication for your account, or <code>misc/admin/koha-preferences</code> to change the setting."
+        -
+            - For superlibrarians, two-factor authentication (2FA) is
+            - pref: TwoFactorAuthenticationAsSuperlibrarian
+              choices:
+                  "inherit": the same as for other staff members
+                  "enforced": enforced
+                  "enforced_passkey": enforced (passkey or security key)
+                  "enforced_security_key": enforced (security key only)
+            - "(<a href='/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=TwoFactorAuthentication'>TwoFactorAuthentication</a> above, for all staff members, takes priority if it is stricter)."
+        -
+            - pref: TwoFactorAuthenticationPasswordless
+              choices:
+                  1: Allow
+                  0: "Don't allow"
+            - "staff members to log in without a password, with only a passkey or security key."
+            - "<br/>It is then two factors at once: the device, and the PIN, fingerprint or face that unlocks it. Staff members choose this when they add a passkey or security key. All others are used after the password."
+            - "<br/>This is not for shared computers: everybody who can unlock a computer can use the passkeys on it."
+            - "<br/>Two-factor authentication must be enabled or enforced, see <a href='/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=TwoFactorAuthentication'>TwoFactorAuthentication</a>."
         -
             - pref: TwoFactorAuthenticationEmailFallback
               choices:

@@ -388,6 +388,14 @@
     [% END # tab=perl %]
 [% END %]
 
+[% BLOCK webauthn_reason %]
+    [% IF webauthn_unavailable_reason == 'base_url' %]
+        <span>System preference '[% "staffClientBaseURL" | html | $LinkPref %]' has to contain an address with https and a host name.</span>
+    [% ELSE %]
+        <span>They were added when '[% "staffClientBaseURL" | html | $LinkPref %]' had a different host name.</span>
+    [% END %]
+[% END %]
+
 [% BLOCK sysinfo_panel %]
     [% IF Asset.css("css/staff-global.css") == "" || Asset.js("js/vue/dist/erm.js") == "" %]
         [% SET warnMissingCompiledFiles = 1 %]
@@ -415,7 +423,7 @@
             </table>
         [% END %]
 
-        [% IF weasyprint_missing || warnPrefRequireChoosingExistingAuthority || warnPrefEasyAnalyticalRecords || warnPrefAnonymousPatronOPACPrivacy || warnPrefAnonymousPatronAnonSuggestions || warnPrefAnonymousPatronOPACPrivacy_PatronDoesNotExist || warnPrefAnonymousPatronAnonSuggestions_PatronDoesNotExist || warnPrefKohaAdminEmailAddress || warnPrefOpacHiddenItems || warnPrefPatronSelfRegistrationDefaultCategory || invalid_yesno.count || warnNoActiveCurrency || warnIsRootUser || xml_config_warnings.size || warnI18nMissing || AutoSelfCheckPatronDoesNotHaveSelfCheckPerm || AutoSelfCheckPatronHasTooManyPerm || warnStatisticsFieldsError || warnNoTemplateCaching || warnILLConfiguration || has_ai_issues || oauth2_missing_deps || bad_yaml_prefs || warnRelationships || log4perl_errors || config_bcrypt_settings_no_set || warnHiddenBiblionumbers.size || warnConnectBroker || elasticsearch_has_missing || warnMissingCompiledFiles || warnDbRowFormat || warnPassChangeNoticeMissing %]
+        [% IF weasyprint_missing || warnPrefRequireChoosingExistingAuthority || warnPrefEasyAnalyticalRecords || warnPrefAnonymousPatronOPACPrivacy || warnPrefAnonymousPatronAnonSuggestions || warnPrefAnonymousPatronOPACPrivacy_PatronDoesNotExist || warnPrefAnonymousPatronAnonSuggestions_PatronDoesNotExist || warnPrefKohaAdminEmailAddress || warnPrefsRequireWebauthn.size || warnUnusableWebauthnCredentials || warnPrefOpacHiddenItems || warnPrefPatronSelfRegistrationDefaultCategory || invalid_yesno.count || warnNoActiveCurrency || warnIsRootUser || xml_config_warnings.size || warnI18nMissing || AutoSelfCheckPatronDoesNotHaveSelfCheckPerm || AutoSelfCheckPatronHasTooManyPerm || warnStatisticsFieldsError || warnNoTemplateCaching || warnILLConfiguration || has_ai_issues || oauth2_missing_deps || bad_yaml_prefs || warnRelationships || log4perl_errors || config_bcrypt_settings_no_set || warnHiddenBiblionumbers.size || warnConnectBroker || elasticsearch_has_missing || warnMissingCompiledFiles || warnDbRowFormat || warnPassChangeNoticeMissing %]
             [% IF ( warnDbRowFormat ) %]
                 <h2>Database row format incorrect</h2>
                 <p>Database tables with a row format other than 'DYNAMIC': [% warnDbRowFormat | html %]</p>
@@ -560,7 +568,7 @@
                 Contact your system administrator.
             [% END # /IF warnConnectBroker %]
 
-            [% IF weasyprint_missing || warnPrefRequireChoosingExistingAuthority || warnPrefEasyAnalyticalRecords || warnPrefAnonymousPatronOPACPrivacy || warnPrefAnonymousPatronAnonSuggestions || warnPrefAnonymousPatronOPACPrivacy_PatronDoesNotExist || warnPrefAnonymousPatronAnonSuggestions_PatronDoesNotExist || warnPrefKohaAdminEmailAddress || warnPrefOpacHiddenItems || warnPrefPatronSelfRegistrationDefaultCategory || invalid_yesno.count || warnNoActiveCurrency || AutoSelfCheckPatronDoesNotHaveSelfCheckPerm || AutoSelfCheckPatronHasTooManyPerm || warnStatisticsFieldsError || warnNoTemplateCaching || warnILLConfiguration || warnXSLT || oauth2_missing_deps || bad_yaml_prefs || warnIssuingRules || config_bcrypt_settings_no_set || warnHiddenBiblionumbers.size || warnFastCataloging || warnPassChangeNoticeMissing %]
+            [% IF weasyprint_missing || warnPrefRequireChoosingExistingAuthority || warnPrefEasyAnalyticalRecords || warnPrefAnonymousPatronOPACPrivacy || warnPrefAnonymousPatronAnonSuggestions || warnPrefAnonymousPatronOPACPrivacy_PatronDoesNotExist || warnPrefAnonymousPatronAnonSuggestions_PatronDoesNotExist || warnPrefKohaAdminEmailAddress || warnPrefsRequireWebauthn.size || warnUnusableWebauthnCredentials || warnPrefOpacHiddenItems || warnPrefPatronSelfRegistrationDefaultCategory || invalid_yesno.count || warnNoActiveCurrency || AutoSelfCheckPatronDoesNotHaveSelfCheckPerm || AutoSelfCheckPatronHasTooManyPerm || warnStatisticsFieldsError || warnNoTemplateCaching || warnILLConfiguration || warnXSLT || oauth2_missing_deps || bad_yaml_prefs || warnIssuingRules || config_bcrypt_settings_no_set || warnHiddenBiblionumbers.size || warnFastCataloging || warnPassChangeNoticeMissing %]
                 <h2>Warnings regarding the system configuration</h2>
                 <table>
                     <caption>Preferences and parameters</caption>
@@ -628,6 +636,24 @@
                         <tr>
                             <th scope="row"><strong>Warning</strong> </th>
                             <td>System preference '[% "KohaAdminEmailAddress" | html | $LinkPref %]' does not contain a valid email address. Emails will not be sent.</td>
+                        </tr>
+                    [% END %]
+                    [% FOREACH pref IN warnPrefsRequireWebauthn %]
+                        <tr>
+                            <th scope="row"><strong>Warning</strong> </th>
+                            <td>
+                                <span>System preference '[% pref | html | $LinkPref %]' requires a passkey or security key, but they cannot be used. The staff members concerned will not be able to log in.</span>
+                                [% PROCESS webauthn_reason %]
+                            </td>
+                        </tr>
+                    [% END %]
+                    [% IF warnUnusableWebauthnCredentials %]
+                        <tr>
+                            <th scope="row"><strong>Warning</strong> </th>
+                            <td>
+                                <span>Unusable passkeys and security keys: [% warnUnusableWebauthnCredentials | html %].</span>
+                                [% PROCESS webauthn_reason %]
+                            </td>
                         </tr>
                     [% END %]
                     [% IF warnPrefOpacHiddenItems %]
