@@ -230,6 +230,7 @@ if ( !C4::Context->preference('TrackLastPatronActivityTriggers')
 }
 
 my $verbose = $opt->v;
+binmode( STDOUT, ':encoding(UTF-8)' ) if $opt->n;
 
 my $expdays = C4::Context->preference('MembershipExpiryDaysNotice');
 if ( !$expdays ) {
@@ -283,8 +284,16 @@ while ( my $expiring_patron = $upcoming_mem_expires->next ) {
     my $letter_params       = $expiring_patron->create_expiry_notice_parameters(
         { letter_code => $which_notice, forceprint => $opt->p, is_notice_mandatory => $is_notice_mandatory } );
 
+    if ( $opt->n && $letter_params ) {
+        $letter_params->{test_mode}               = 1;
+        $letter_params->{include_notice_contents} = 1;
+    }
     my $result = $expiring_patron->queue_notice($letter_params);
-    $count_enqueued++ if $result->{sent};
+    if ( $opt->n ) {
+        say for @{ $result->{notice_contents} // [] };
+    } elsif ( $result->{sent} ) {
+        $count_enqueued++;
+    }
 }
 
 if ($verbose) {
