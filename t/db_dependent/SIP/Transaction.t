@@ -1323,7 +1323,7 @@ subtest checkin_withdrawn => sub {
 };
 
 subtest _get_sort_bin => sub {
-    plan tests => 24;
+    plan tests => 26;
 
     my $library  = $builder->build_object( { class => 'Koha::Libraries' } );
     my $branch   = $library->branchcode;
@@ -1439,6 +1439,20 @@ subtest _get_sort_bin => sub {
     warnings_are { $bin = C4::SIP::ILS::Transaction::Checkin::_get_sort_bin( $item_dvd, $library2->branchcode ); }
     ["Malformed preference line found: '$branch:homebranch:Z'"],
         "Comments and blank lines are skipped, Malformed lines are warned and skipped with mixed EOL";
+
+    my $account_rule = { mapping => "$branch:effective_itemtype:eq:CD:8" };
+    is(
+        C4::SIP::ILS::Transaction::Checkin::_get_sort_bin( $item_cd, $branch, { sort_bin_mapping => $account_rule } ),
+        '8', 'One account rule takes precedence over the system preference'
+    );
+    is(
+        C4::SIP::ILS::Transaction::Checkin::_get_sort_bin(
+            $item_cd, $branch,
+            { sort_bin_mapping => [ $account_rule, { mapping => "$branch:effective_itemtype:eq:CD:9" } ] }
+        ),
+        '8',
+        'Multiple account rules still select the first match'
+    );
 
 };
 
