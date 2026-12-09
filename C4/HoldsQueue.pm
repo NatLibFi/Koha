@@ -345,7 +345,12 @@ sub GetItemsAvailableToFillHoldRequestsForBib {
                        FROM items ";
 
     if ( C4::Context->preference('item-level_itypes') ) {
-        $items_query .= "LEFT JOIN itemtypes ON (itemtypes.itemtype = items.itype) ";
+
+        # A legacy item can inherit its circulation type from the record.
+        $items_query .= "LEFT JOIN biblioitems USING (biblioitemnumber)
+                         LEFT JOIN itemtypes ON (itemtypes.itemtype =
+                             CASE WHEN BINARY items.itype NOT IN ('', '0')
+                                  THEN items.itype ELSE biblioitems.itemtype END) ";
     } else {
         $items_query .= "JOIN biblioitems USING (biblioitemnumber)
                            LEFT JOIN itemtypes USING (itemtype) ";
