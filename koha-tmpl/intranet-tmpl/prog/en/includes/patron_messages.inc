@@ -159,7 +159,7 @@
         [% END %]
 
         [% IF ( charges ) %]
-            [% INCLUDE 'blocked-fines.inc' NoIssuesCharge = chargesamount %]
+            [% INCLUDE 'blocked-fines.inc' %]
         [% END %]
 
         [% IF ( charges_guarantors_guarantees ) %]
