@@ -37,9 +37,12 @@ This object represents a set of completed checkouts
 
     my $checkouts = $patron->old_checkouts;
     my $anonymizable_checkouts = $checkouts->filter_by_anonymizable;
+    my $at_one_library         = $checkouts->filter_by_anonymizable( { library => $branchcode } );
 
 This method filters the resultset, so it only contains checkouts that can be
 anonymized given the patron privacy settings.
+
+If I<library> is passed, only checkouts made at that library are kept.
 
 =cut
 
@@ -47,6 +50,7 @@ sub filter_by_anonymizable {
     my ( $self, $params ) = @_;
 
     my $anonymous_patron = C4::Context->preference('AnonymousPatron') || undef;
+    my $library          = $params->{library};
 
     return $self->search(
         {
@@ -57,6 +61,7 @@ sub filter_by_anonymizable {
                 ? ( 'me.borrowernumber' => { '!=' => $anonymous_patron } )
                 : ()
             ),
+            ( $library ? ( 'me.branchcode' => $library ) : () ),
         },
         {
             join => ['patron'],

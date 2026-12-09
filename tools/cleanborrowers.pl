@@ -38,6 +38,7 @@ use C4::Auth    qw( get_template_and_user );
 use C4::Output  qw( output_html_with_http_headers );
 use C4::Members qw( GetBorrowersToExpunge );
 
+use Koha::Database;
 use Koha::DateUtils qw( dt_from_string );
 use Koha::Old::Checkouts;
 use Koha::Patron::Categories;
@@ -169,9 +170,17 @@ if ( $step == 2 ) {
     # Anonymising all members
     if ($do_anonym) {
 
+        # Same library as the count shown in step 2 (search_patrons_to_anonymise)
+        my $library = $branch ne '*' ? $branch : C4::Context->only_my_library;
+
+        my $cutoff = $last_issue_date ? dt_from_string($last_issue_date) : dt_from_string;
+        my $dtf    = Koha::Database->new->schema->storage->datetime_parser;
+
         #FIXME: anonymisation errors are not handled
-        my $rows = Koha::Old::Checkouts->filter_by_anonymizable->filter_by_last_update(
-            { to => dt_from_string($last_issue_date), timestamp_column_name => 'returndate' } )->anonymize;
+        my $rows =
+            Koha::Old::Checkouts->filter_by_anonymizable( { library => $library } )
+            ->search( { 'me.returndate' => { '<' => $dtf->format_datetime($cutoff) } } )
+            ->anonymize;
 
         $template->param(
             do_anonym => $rows,
