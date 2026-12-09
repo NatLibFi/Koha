@@ -325,6 +325,10 @@ paths:
     $ref: ./paths/auth.yaml#/~1auth~1two-factor~1registration
   /auth/two-factor/registration/verification:
     $ref: ./paths/auth.yaml#/~1auth~1two-factor~1registration~1verification
+  /auth/two-factor/registration/email:
+    $ref: ./paths/auth.yaml#/~1auth~1two-factor~1registration~1email
+  /auth/two-factor/registration/email/verification:
+    $ref: ./paths/auth.yaml#/~1auth~1two-factor~1registration~1email~1verification
   /auth/identity_providers:
     $ref: ./paths/auth.yaml#/~1auth~1identity_providers
   "/auth/identity_providers/{identity_provider_id}":
