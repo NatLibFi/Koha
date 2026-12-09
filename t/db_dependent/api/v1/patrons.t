@@ -521,7 +521,7 @@ subtest 'add() tests' => sub {
     $schema->storage->txn_rollback;
 
     subtest 'librarian access tests' => sub {
-        plan tests => 41;
+        plan tests => 45;
 
         $schema->storage->txn_begin;
 
@@ -618,7 +618,7 @@ subtest 'add() tests' => sub {
         delete $newpatron->{restricted};
         delete $newpatron->{expired};
         delete $newpatron->{anonymized};
-        delete $newpatron->{self_renewal_available};
+        my $self_renewal_available = delete $newpatron->{self_renewal_available};
         $patron_to_delete->delete;
 
         # Set a date field
@@ -626,6 +626,15 @@ subtest 'add() tests' => sub {
 
         # Set a date-time field
         $newpatron->{last_seen} = output_pref( { dt => dt_from_string->add( days => -1 ), dateformat => 'rfc3339' } );
+
+        my $read_only_create = { %$newpatron, self_renewal_available => $self_renewal_available };
+        $t->post_ok( "//$userid:$password@/api/v1/patrons" => json => $read_only_create )
+            ->status_is(400)
+            ->json_is( '/errors' => [ { message => 'Read-only.', path => '/body/self_renewal_available' } ] );
+        is(
+            Koha::Patrons->find( { cardnumber => $newpatron->{cardnumber} } ),
+            undef, 'Rejected creation leaves no patron'
+        );
 
         # Test welcome email sending with AutoEmailNewUser = 0 but welcome_yes override
         t::lib::Mocks::mock_preference( 'AutoEmailNewUser', 0 );
@@ -1078,7 +1087,7 @@ subtest 'update() tests' => sub {
 
     subtest 'librarian access tests' => sub {
 
-        plan tests => 44;
+        plan tests => 48;
 
         $schema->storage->txn_begin;
 
@@ -1185,6 +1194,18 @@ subtest 'update() tests' => sub {
 
         # Get rid of the invalid attribute
         delete $newpatron->{falseproperty};
+
+        my $derived_value    = $patron_2->to_api( { user => $superlibrarian } )->{self_renewal_available};
+        my $read_only_update = {
+            %$newpatron, self_renewal_available => $derived_value, email => 'rejected-update@example.invalid',
+        };
+        $t->put_ok( "//$userid:$password@/api/v1/patrons/" . $patron_2->borrowernumber => json => $read_only_update )
+            ->status_is( 400, 'Self renewal availability cannot be written' )
+            ->json_is( '/errors' => [ { message => 'Read-only.', path => '/body/self_renewal_available' } ] );
+        is(
+            Koha::Patrons->find( $patron_2->id )->email, $patron_2->email,
+            'Rejected update leaves the patron unchanged'
+        );
 
         # Set both cardnumber and userid to already existing values
         $newpatron->{cardnumber} = $patron_1->cardnumber;
