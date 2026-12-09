@@ -653,7 +653,7 @@
                         </button>
                         <ul id="frameworks-menu" class="dropdown-menu">
                             <li>
-                              <label class="dropdown-item mb-0" for="preserve_values">
+                              <label class="dropdown-item-text mb-0" for="preserve_values">
                                 <input type="checkbox" id="preserve_values" name="preserve_values"
                                   class="me-2" value="1"[% IF preserve_values %] checked="checked"[% END %] />
                                 Keep entered values when switching frameworks</label>
