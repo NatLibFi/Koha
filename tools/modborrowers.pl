@@ -427,7 +427,8 @@ if ( $op eq 'cud-do' ) {
         my $i = 0;
         for my $code (@attributes) {
             push @{ $attributes->{$code}->{values} }, shift @attr_values;    # Handling repeatables
-            $attributes->{$code}->{disabled} = grep { $_ eq sprintf( "attr%s_value", $i++ ) } @disabled;
+            my $disable_value = sprintf( "attr%s_value", $i++ );
+            $attributes->{$code}->{disabled} = grep { $_ eq $disable_value } @disabled;
         }
 
         my @extended_attributes = map { { code => $_->code, attribute => $_->attribute } }
