@@ -37,7 +37,7 @@ t::lib::Mocks::mock_preference( 'RESTBasicAuth', 1 );
 
 subtest 'add_item, list, remove_item tests' => sub {
 
-    plan tests => 34;
+    plan tests => 43;
 
     $schema->storage->txn_begin;
 
@@ -119,7 +119,30 @@ subtest 'add_item, list, remove_item tests' => sub {
             }
         }
     );
-    $train->add_item( { item_id => $item_1->itemnumber } );
+    my $train_item = $train->add_item( { item_id => $item_1->itemnumber } );
+    my $attribute  = $builder->build_object(
+        {
+            class => 'Koha::Preservation::Processing::Attributes',
+            value => {
+                processing_id => $train_item->processing_id,
+                name          => 'Condition',
+                type          => 'free_text',
+                option_source => undef,
+            }
+        }
+    );
+    $train_item->attributes( [ { processing_attribute_id => $attribute->id, value => 'Intact' } ] );
+    my $membership_before = $train_item->unblessed;
+    my $attributes_before = $train_item->attributes->unblessed;
+
+    # A waiting-list view can still contain the item after another view adds it to a train.
+    $t->delete_ok( "//$userid:$password@/api/v1/preservation/waiting-list/items/" . $item_1->itemnumber )
+        ->status_is(404)
+        ->json_is( { error => 'Item not in waiting list found' } );
+    is( $item_1->get_from_storage->notforloan, 42, 'Stale removal preserves the active train status' );
+    is_deeply( $train_item->get_from_storage->unblessed, $membership_before, 'Train membership is unchanged' );
+    is_deeply( $train_item->attributes->unblessed,       $attributes_before, 'Train attribute values are unchanged' );
+    is( $item_3->get_from_storage->notforloan, 24, 'Another waiting item is unchanged' );
 
     # And try to add it to the waiting list
     warning_like {
@@ -148,7 +171,9 @@ subtest 'add_item, list, remove_item tests' => sub {
     )->status_is(201)->json_is( [ { item_id => $item_3->itemnumber } ] );
 
     $t->delete_ok( "//$userid:$password@/api/v1/preservation/waiting-list/items/" . $item_2->itemnumber )
-        ->status_is(204);
+        ->status_is(404)
+        ->json_is( { error => 'Item not in waiting list found' } );
+    is( $item_2->get_from_storage->notforloan, 0, 'Repeated removal leaves an available item unchanged' );
 
     $item_2->delete;
     $t->delete_ok("//$userid:$password@/api/v1/preservation/waiting-list/items")->status_is(404);
