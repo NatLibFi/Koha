@@ -1787,7 +1787,7 @@
 
             if (!multi_hold) {
                 $("#hold-request-form").on("submit", function (e) {
-                    return check(e, $(this));
+                    return check(e, my_table);
                 });
             } else {
                 $("#hold-request-form").on("submit", function () {
@@ -1871,19 +1871,15 @@
 
         function check(e, table) {
             var msg = "";
+            const specificItem = $("#requestspecificitem").is(":checked");
+            const itemTable = specificItem ? table?.DataTable() : null;
 
-            if ($(".requestspecific").is(":checked")) {
-                // requestany not selected, go through the item-specific cases
-                var selected_items = $('#requestspecific input[name="checkitem"]:checked');
-                if (selected_items.length > 0) {
-                    // got item-specific hold requests in the form!
-                    // verify they have a pickup location selected
-
-                    if (selected_items.closest("tr").find(".pickup_locations").val() == "") {
-                        msg = _("- Please select a pickup location for the item") + "\n";
-                    }
-                } else {
+            if (specificItem) {
+                const selectedItems = itemTable?.$('input[name="checkitem"]:checked');
+                if (!selectedItems?.length) {
                     msg = _("- Please select an item to place a hold") + "\n";
+                } else if (selectedItems.toArray().some(item => !$(item).closest("tr").find(".pickup_locations").val())) {
+                    msg = _("- Please select a pickup location for the item") + "\n";
                 }
             } else if ($("#requestgrp").is(":checked")) {
                 var selected_group = $('#requestgroup input[type="radio"]:checked');
@@ -1902,6 +1898,10 @@
             }
 
             if (msg == "") {
+                // Filtered rows are detached, so restore them before the browser submits the form.
+                if (itemTable?.search()) {
+                    itemTable.search("").draw();
+                }
                 $("#hold-request-form").preventDoubleFormSubmit();
                 return true;
             } else {
