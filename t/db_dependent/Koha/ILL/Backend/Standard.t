@@ -35,7 +35,7 @@ my $builder = t::lib::TestBuilder->new;
 
 subtest 'edititem() tests' => sub {
 
-    plan tests => 12;
+    plan tests => 14;
 
     $schema->storage->txn_begin;
 
@@ -110,6 +110,26 @@ subtest 'edititem() tests' => sub {
     is( $year_attr->value,    '2023',   'Year attribute has correct value' );
     is( $custom1_attr->value, 'value1', 'Custom1 attribute created correctly' );
     is( $custom2_attr->value, 'value2', 'Custom2 attribute created correctly' );
+
+    # Remove a custom field and clear a core field
+    $backend->edititem(
+        {
+            request => $request,
+            other   => {
+                stage        => 'form',
+                type         => 'book',
+                branchcode   => $library->branchcode,
+                title        => 'Updated Title',
+                author       => '',
+                year         => '2023',
+                custom_key   => 'custom1',
+                custom_value => 'value1'
+            }
+        }
+    );
+
+    ok( !$request->extended_attributes->find( { type => 'custom2' } ), 'Removed custom field is deleted' );
+    ok( !$request->extended_attributes->find( { type => 'author' } ),  'Cleared core field is deleted' );
 
     $schema->storage->txn_rollback;
 };
