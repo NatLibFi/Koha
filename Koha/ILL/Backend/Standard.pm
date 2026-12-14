@@ -484,6 +484,16 @@ sub edititem {
 
         # Update request attributes using modern ORM method
         $request->add_or_update_attributes($request_details);
+        $request->extended_attributes->search(
+            {
+                type => {
+                    -not_in => [
+                        grep { defined $request_details->{$_} && $request_details->{$_} ne '' }
+                            keys %{$request_details}
+                    ]
+                }
+            }
+        )->delete;
 
         ## -> create response.
         return {
