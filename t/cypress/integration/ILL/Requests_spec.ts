@@ -112,4 +112,14 @@ describe("ILL requests", () => {
 
         cy.get(`#${tableId} tbody`).contains(searchValue).should("be.visible");
     });
+
+    it("removes the custom field when clicking the trash icon", function () {
+        cy.visit(
+            `/cgi-bin/koha/ill/ill-requests.pl?op=edititem&illrequest_id=${this.matchingRequest.illrequest_id}`
+        );
+        cy.get("#add-new-fields").click();
+        cy.get("#standard-fields li").should("have.length", 1);
+        cy.get("#standard-fields .delete-new-field span").click();
+        cy.get("#standard-fields li").should("not.exist");
+    });
 });
