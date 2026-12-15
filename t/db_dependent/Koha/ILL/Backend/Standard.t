@@ -35,7 +35,7 @@ my $builder = t::lib::TestBuilder->new;
 
 subtest 'edititem() tests' => sub {
 
-    plan tests => 14;
+    plan tests => 27;
 
     $schema->storage->txn_begin;
 
@@ -46,7 +46,7 @@ subtest 'edititem() tests' => sub {
     my $request = $builder->build_object(
         {
             class => 'Koha::ILL::Requests',
-            value => { status => 'NEW' }
+            value => { status => 'NEW', backend => 'Standard' }
         }
     );
 
@@ -116,20 +116,59 @@ subtest 'edititem() tests' => sub {
         {
             request => $request,
             other   => {
-                stage        => 'form',
-                type         => 'book',
-                branchcode   => $library->branchcode,
-                title        => 'Updated Title',
-                author       => '',
-                year         => '2023',
-                custom_key   => 'custom1',
-                custom_value => 'value1'
+                stage               => 'form',
+                type                => 'book',
+                branchcode          => $library->branchcode,
+                title               => 'Updated Title',
+                author              => '',
+                year                => '2023',
+                original_custom_key => "custom1\0custom2",
+                custom_key          => 'custom1',
+                custom_value        => 'value1'
             }
         }
     );
 
     ok( !$request->extended_attributes->find( { type => 'custom2' } ), 'Removed custom field is deleted' );
     ok( !$request->extended_attributes->find( { type => 'author' } ),  'Cleared core field is deleted' );
+
+    ok( $request->extended_attributes->find( { type => 'isbn' } ), 'An omitted core field is preserved' );
+
+    # Reopen the form and submit only the remaining custom fields.
+    $request->add_or_update_attributes(
+        { custom2 => 'value2', custom3 => 'value3', custom4 => 'value4', copyrightclearance_confirmed => 1 } );
+    my $edit = $backend->edititem( { request => $request, other => { stage => 'init' } } )->{value}->{other};
+    unlike( $edit->{custom_key}, qr/copyrightclearance_confirmed/, 'Workflow data is not a custom field' );
+    $request->add_or_update_attributes( { later => 'Added after opening the form' } );
+
+    $edit->{stage} = 'form';
+    $edit->{type}  = '';
+    delete @{$edit}{qw(custom_key custom_value)};
+    $backend->edititem( { request => $request, other => $edit } );
+    ok( $request->extended_attributes->find( { type => 'custom1' } ), 'Failed validation does not remove fields' );
+
+    $edit->{type}         = 'book';
+    $edit->{custom_key}   = "custom2\0custom3\0renamed";
+    $edit->{custom_value} = "0\0\0value4";
+    $backend->edititem( { request => $request, other => $edit } );
+
+    my $attrs = $request->extended_attributes;
+    ok( !$attrs->find( { type => 'custom1' } ), 'Deleted custom field is removed' );
+    is( $attrs->find( { type  => 'custom2' } )->value, '0', 'Zero is a valid value' );
+    ok( !$attrs->find( { type => 'custom3' } ), 'Cleared custom field is removed' );
+    ok( !$attrs->find( { type => 'custom4' } ), 'Renaming removes the old key' );
+    is( $attrs->find( { type  => 'renamed' } )->value, 'value4', 'Renaming preserves the value' );
+    ok( $attrs->find( { type  => 'later' } ), 'A field added after opening the form is preserved' );
+    ok( $request->get_copyright_clearance_confirmed, 'Workflow attributes are preserved' );
+
+    $edit = $backend->edititem( { request => $request, other => { stage => 'init' } } )->{value}->{other};
+    $edit->{stage} = 'form';
+    delete @{$edit}{qw(custom_key custom_value)};
+    $backend->edititem( { request => $request, other => $edit } );
+
+    ok( !$attrs->find( { type => 'renamed' } ), 'All custom rows can be removed' );
+    is( $attrs->find( { type  => 'title' } )->value, 'Updated Title', 'Core metadata is preserved' );
+    ok( $request->get_copyright_clearance_confirmed, 'Removing all rows preserves workflow attributes' );
 
     $schema->storage->txn_rollback;
 };
