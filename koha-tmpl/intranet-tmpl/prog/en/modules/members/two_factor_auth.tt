@@ -115,6 +115,36 @@
     </script>
     <script nonce="[% Koha.CSPNonce | $raw %]">
         $(document).ready(function () {
+            let registration_mode = "app";
+
+            $("#use-email-2FA").on("click", function (e) {
+                e.preventDefault();
+                $("#errors").hide();
+                $.ajax({
+                    data: {},
+                    type: "POST",
+                    url: "/api/v1/auth/two-factor/registration/email",
+                    success: function () {
+                        registration_mode = "email";
+                        $(".authenticator-only").hide();
+                        $("#use-email-2FA").hide();
+                        $("#email-registration-info").show();
+                        $("#register-2FA").val(_("Enable two-factor authentication"));
+                        $("#pin_code").trigger("focus");
+                    },
+                    error: function (data) {
+                        const error = data.responseJSON && data.responseJSON.error;
+                        const message =
+                            error == "no_email"
+                                ? _("You do not have an email address defined.")
+                                : error == "too_many_requests"
+                                  ? _("A code was sent recently, please wait a moment before requesting another one.")
+                                  : _("The code could not be sent by email, please contact the Koha administrator.");
+                        $("#errors").html(message).show();
+                    },
+                });
+            });
+
             $("#enable-2FA").on("click", function (e) {
                 e.preventDefault();
                 $.ajax({
@@ -139,15 +169,15 @@
             $("#register-2FA").on("click", function (e) {
                 e.preventDefault();
                 const data = {
-                    secret32: $("#secret32").val(),
                     pin_code: $("#pin_code").val(),
                 };
+                if (registration_mode == "app") data.secret32 = $("#secret32").val();
                 if (!data.pin_code) return;
 
                 $.ajax({
                     data: data,
                     type: "POST",
-                    url: "/api/v1/auth/two-factor/registration/verification",
+                    url: registration_mode == "email" ? "/api/v1/auth/two-factor/registration/email/verification" : "/api/v1/auth/two-factor/registration/verification",
                     success: function (data) {
                         window.location = `/cgi-bin/koha/members/two_factor_auth.pl?borrowernumber=${patron_id}`;
                     },

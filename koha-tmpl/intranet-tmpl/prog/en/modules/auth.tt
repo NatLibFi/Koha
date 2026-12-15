@@ -117,6 +117,8 @@
                     <p>You must contact the library to reset your password</p>
                 [% END %]
             </div>
+        [% ELSIF too_many_otp_attempts %]
+            <div id="login_error"><strong>Error: </strong>Too many invalid two-factor codes. Please log in again.</div>
         [% ELSIF invalid_username_or_password %]
             <div id="login_error"><strong>Error: </strong>Invalid username or password</div>
         [% ELSIF is_anonymous_patron %]
@@ -292,7 +294,9 @@
                 </p>
                 <p>
                     <input type="submit" id="submit-button" class="btn btn-primary" value="Verify code" />
-                    <a class="send_otp" id="send_otp" href="#">Send the code by email</a>
+                    [% IF Koha.Preference('TwoFactorAuthenticationEmailFallback') %]
+                        <a class="send_otp" id="send_otp" href="#">Send the code by email</a>
+                    [% END %]
                     <a class="cancel" id="logout" href="/cgi-bin/koha/mainpage.pl?logout.x=1">Cancel</a>
                 </p>
             </form>
@@ -337,8 +341,44 @@
                         $("#email_success").show().html(message);
                     },
                     error: function (data) {
-                        let error = data.responseJSON && data.responseJSON.error == "email_not_sent" ? _("Email not sent, please contact the Koha administrator") : _("Something wrong happened, please contact the Koha administrator");
+                        const code = data.responseJSON && data.responseJSON.error;
+                        let error =
+                            code == "email_not_sent"
+                                ? _("Email not sent, please contact the Koha administrator")
+                                : code == "too_many_requests"
+                                  ? _("A code was sent recently, please wait a moment before requesting another one.")
+                                  : _("Something wrong happened, please contact the Koha administrator");
                         $("#email_error").show().html(error);
+                    },
+                });
+            });
+
+            let registration_mode = "app";
+
+            $("#use-email-2FA").on("click", function (e) {
+                e.preventDefault();
+                $("#errors").hide();
+                $.ajax({
+                    data: {},
+                    type: "POST",
+                    url: "/api/v1/auth/two-factor/registration/email",
+                    success: function () {
+                        registration_mode = "email";
+                        $(".authenticator-only").hide();
+                        $("#use-email-2FA").hide();
+                        $("#email-registration-info").show();
+                        $("#register-2FA").val(_("Enable two-factor authentication"));
+                        $("#pin_code").trigger("focus");
+                    },
+                    error: function (data) {
+                        const error = data.responseJSON && data.responseJSON.error;
+                        const message =
+                            error == "no_email"
+                                ? _("You do not have an email address defined.")
+                                : error == "too_many_requests"
+                                  ? _("A code was sent recently, please wait a moment before requesting another one.")
+                                  : _("The code could not be sent by email, please contact the Koha administrator.");
+                        $("#errors").html(message).show();
                     },
                 });
             });
@@ -365,15 +405,15 @@
             $("#register-2FA").on("click", function (e) {
                 e.preventDefault();
                 const data = {
-                    secret32: $("#secret32").val(),
                     pin_code: $("#pin_code").val(),
                 };
+                if (registration_mode == "app") data.secret32 = $("#secret32").val();
                 if (!data.pin_code) return;
 
                 $.ajax({
                     data: data,
                     type: "POST",
-                    url: "/api/v1/auth/two-factor/registration/verification",
+                    url: registration_mode == "email" ? "/api/v1/auth/two-factor/registration/email/verification" : "/api/v1/auth/two-factor/registration/verification",
                     success: function (data) {
                         return;
                     },

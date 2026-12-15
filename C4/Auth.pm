@@ -960,7 +960,22 @@ sub checkauth {
                 # few lines later
                 $q_userid = $userid;
             } else {
-                $invalid_otp_token = 1;
+                logaction( 'AUTH', 'FAILURE', $patron->id, "Invalid two-factor code for $userid", $type )
+                    if C4::Context->preference('AuthFailureLog');
+
+                my $failed_attempts = ( $session->param('2FA-failed-attempts') // 0 ) + 1;
+                if ( $failed_attempts >= Koha::Auth::TwoFactorAuth->MAX_FAILED_ATTEMPTS ) {
+
+                    # Too many wrong codes, a new login is required
+                    $session->delete();
+                    $session->flush;
+                    $auth_state = 'failed';
+                    $info{too_many_otp_attempts} = 1;
+                } else {
+                    $session->param( '2FA-failed-attempts', $failed_attempts );
+                    $session->flush;
+                    $invalid_otp_token = 1;
+                }
             }
         }
 
@@ -1538,8 +1553,10 @@ sub checkauth {
     }
 
     if ( $auth_state eq 'setup-additional-auth-needed' ) {
+        my $patron = Koha::Patrons->find( { userid => $userid } );
         $template->param(
-            TwoFA_setup => 1,
+            TwoFA_setup          => 1,
+            notice_email_address => $patron->notice_email_address,
         );
     }
 

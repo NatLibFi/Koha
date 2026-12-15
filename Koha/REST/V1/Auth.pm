@@ -233,6 +233,7 @@ sub authenticate_api_request {
             if ( $status eq 'additional-auth-needed' ) {
                 $user        = Koha::Patrons->find( $session->param('number') );
                 $cookie_auth = 1;
+                $c->stash( 'koha.session' => $session );
             } elsif ( $status eq 'ok' ) {
                 Koha::Exceptions::Authentication->throw( error => 'Cannot request a new token.' );
             } else {
@@ -243,6 +244,7 @@ sub authenticate_api_request {
             if ( $status eq 'setup-additional-auth-needed' || $status eq 'ok' ) {
                 $user        = Koha::Patrons->find( $session->param('number') );
                 $cookie_auth = 1;
+                $c->stash( 'koha.session' => $session );
             } else {
                 Koha::Exceptions::Authentication::Required->throw( error => 'Authentication failure.' );
             }
@@ -335,7 +337,7 @@ sub authenticate_api_request {
 =head3 _is_two_factor_setup_route
 
 Returns true if the current request targets one of the two-factor
-registration endpoints (secret generation or verification).
+registration endpoints (secret generation, email code delivery or verification).
 
 =cut
 
@@ -343,8 +345,11 @@ sub _is_two_factor_setup_route {
     my ($c) = @_;
 
     my $path = $c->req->url->to_abs->path;
-    return $path eq '/api/v1/auth/two-factor/registration'
-        || $path eq '/api/v1/auth/two-factor/registration/verification';
+    return
+           $path eq '/api/v1/auth/two-factor/registration'
+        || $path eq '/api/v1/auth/two-factor/registration/verification'
+        || $path eq '/api/v1/auth/two-factor/registration/email'
+        || $path eq '/api/v1/auth/two-factor/registration/email/verification';
 }
 
 =head3 validate_query_parameters
