@@ -50,4 +50,61 @@ for my $case ( [ missing => undef ], [ empty => '' ], [ off => 'no' ], [ on => '
     is( system( '/bin/bash', '-c', "$stubs\n$guard", 'ctl', 'zebra-enabled' ),
         $on ? 0 : 256, "$label service guard agrees" );
 }
+
+# Exercise configure OLD_VERSION with fake service commands. The upgrade
+# must also handle activating units omitted by list-units --state=active.
+my $upgrade = script('koha-systemd.postinst');
+$upgrade =~ s/^stop_legacy_daemons\(\) \{.*?^\}/stop_legacy_daemons() { exit 91; }/ms
+    or die 'Cannot isolate legacy process sweep';
+$upgrade =~ s/koha-list/koha_list/g;
+$upgrade =~ s/deb-systemd-invoke/invoke/g;
+my $fake = <<'SH';
+koha_list() {
+    case "$*" in
+        --enabled) printf 'alpha\nbeta\n' ;;
+        '--enabled --elasticsearch') [ "$ES" = known ] || return 1; echo alpha ;;
+    esac
+}
+systemctl() {
+    case "$1" in
+        is-enabled) [ "$LINK" = enabled ] ;;
+        disable) echo "disable $2" ;;
+        show) echo "$STATE" ;;
+        list-units) echo 'koha-plack@alpha.service loaded active running' ;;
+        daemon-reload) : ;;
+        *) exit 92 ;;
+    esac
+}
+invoke() { echo "$*" >&3; }
+exec 3>&1
+SH
+
+for my $case (
+    [ 'legacy retry', undef, 'enabled', 'activating', 'known', [qw(disable stop)] ],
+    [ 'running', '', 'enabled', 'active', 'known', [qw(disable stop)] ],
+    [ 'stale link', undef, 'enabled', 'inactive', 'known', ['disable'] ],
+    [ 'manual start', undef, 'disabled', 'active', 'known', ['stop'] ],
+    [ 'already clean', undef, 'disabled', 'inactive', 'known', [] ],
+    [ 'explicit opt-in', 'yes', 'enabled', 'active', 'known', [] ],
+    [ 'unknown backend', undef, 'enabled', 'active', 'unknown', [] ],
+    [ 'explicit opt-out', 'no', 'enabled', 'active', 'unknown', [qw(disable stop)] ],
+) {
+    my ( $label, $switch, $link, $state, $es, $ops ) = @$case;
+    local @ENV{qw(LINK STATE ES)} = ( $link, $state, $es );
+    local $ENV{USE_ZEBRA_SEARCH};
+    delete $ENV{USE_ZEBRA_SEARCH};
+    open my $fh, '>', "$tmp/defaults" or die $!;
+    print {$fh} "USE_INDEXER_DAEMON=no\n";
+    print {$fh} "USE_ZEBRA_SEARCH=\"$switch\"\n" if defined $switch;
+    close $fh or die $!;
+    open my $run, '-|', '/bin/sh', '-c', "$fake\n$upgrade", 'postinst', 'configure', '1.0' or die $!;
+    my @actions = <$run>;
+    ok( close($run), "$label upgrade succeeded" );
+    my @expected;
+    for my $name ( ( $switch // '' ) eq 'no' ? qw(alpha beta) : 'alpha' ) {
+        push @expected, map { "$_ koha-zebra\@$name.service\n" } @$ops;
+    }
+    push @expected, "try-restart koha-plack\@alpha.service\n";
+    is_deeply( \@actions, \@expected, "$label exact upgrade effects" );
+}
 done_testing;
