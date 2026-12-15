@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 3;
+use Test::More tests => 4;
 use Test::Exception;
 
 use Koha::Database;
@@ -230,6 +230,52 @@ subtest 'filter_by_anonymizable() tests' => sub {
     $rs = $checkouts->filter_by_anonymizable->filter_by_last_update( { days => 1 } );
 
     is( $rs->count, 1, 'Only 1 can be anonymized with date filter applied' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'filter_by_anonymizable() library parameter' => sub {
+
+    plan tests => 3;
+
+    $schema->storage->txn_begin;
+
+    my $anonymous_patron = $builder->build_object( { class => 'Koha::Patrons' } );
+    t::lib::Mocks::mock_preference( 'AnonymousPatron', $anonymous_patron->id );
+
+    my $library_1 = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $library_2 = $builder->build_object( { class => 'Koha::Libraries' } );
+
+    # never keep records
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { privacy => 1 } } );
+
+    my $checkout_1 = $builder->build_object(
+        {
+            class => 'Koha::Old::Checkouts',
+            value => { borrowernumber => $patron->id, branchcode => $library_1->branchcode }
+        }
+    );
+    my $checkout_2 = $builder->build_object(
+        {
+            class => 'Koha::Old::Checkouts',
+            value => { borrowernumber => $patron->id, branchcode => $library_2->branchcode }
+        }
+    );
+
+    my $checkouts = Koha::Old::Checkouts->search( { 'me.borrowernumber' => $patron->id } );
+
+    is( $checkouts->filter_by_anonymizable->count, 2, 'No library: checkouts from both libraries' );
+
+    my $rs = $checkouts->filter_by_anonymizable( { library => $library_1->branchcode } );
+    is_deeply(
+        [ $rs->get_column('issue_id') ], [ $checkout_1->issue_id ],
+        'library: only the checkout made at that library'
+    );
+
+    is(
+        $checkouts->filter_by_anonymizable( { library => undef } )->count, 2,
+        'library undef: no library filter'
+    );
 
     $schema->storage->txn_rollback;
 };
