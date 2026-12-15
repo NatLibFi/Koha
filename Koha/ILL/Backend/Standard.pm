@@ -22,6 +22,7 @@ use DateTime;
 use File::Basename qw( dirname );
 use C4::Installer;
 
+use Koha::Database;
 use Koha::DateUtils qw/ dt_from_string /;
 use Koha::I18N      qw(__);
 use Koha::ILL::Requests;
@@ -135,6 +136,11 @@ sub capabilities {
     return $capabilities->{$name};
 }
 
+my @workflow_attributes = qw(
+    requested_partners type_disclaimer_value type_disclaimer_date unauthenticated_first_name
+    unauthenticated_last_name unauthenticated_email historycheck_requests copyrightclearance_confirmed
+);
+
 =head3 metadata
 
 Return a hashref containing canonical values from the key/value
@@ -146,10 +152,7 @@ that we do not consider to be metadata
 sub metadata {
     my ( $self, $request ) = @_;
 
-    my @ignore = (
-        'requested_partners', 'type', 'type_disclaimer_value', 'type_disclaimer_date', 'unauthenticated_first_name',
-        'unauthenticated_last_name', 'unauthenticated_email', 'historycheck_requests', 'copyrightclearance_confirmed'
-    );
+    my @ignore = ( 'type', @workflow_attributes );
 
     # Use database-level filtering instead of manual iteration
     my $attrs = $request->extended_attributes->search( { type => { '-not_in' => \@ignore } } );
@@ -368,6 +371,7 @@ sub edititem {
 
     my $core        = _get_core_fields();
     my $core_fields = _get_core_string();
+    my @internal    = ( @workflow_attributes, 'migrated_from' );
 
     # Don't allow editing of submitted requests
     return { method => 'illlist' } if $params->{request}->status ne 'NEW';
@@ -376,7 +380,8 @@ sub edititem {
     my $stage = $other->{stage};
     if ( !$stage || $stage eq 'init' ) {
 
-        my $attrs = $params->{request}->extended_attributes;
+        my $attrs = $params->{request}->extended_attributes->search(
+            { backend => $params->{request}->backend, type => { -not_in => \@internal } } );
 
         # We need to identify which parameters are custom, and pass them
         # to the template in a predefined form
@@ -390,8 +395,9 @@ sub edititem {
                 $other->{ $attr->type } = $attr->value;
             }
         }
-        $other->{'custom_key'}   = join "\0", @{$custom_keys};
-        $other->{'custom_value'} = join "\0", @{$custom_vals};
+        $other->{custom_key}          = join "\0", @{$custom_keys};
+        $other->{custom_value}        = join "\0", @{$custom_vals};
+        $other->{original_custom_key} = $other->{custom_key};
 
         # Pass everything back to the template
         return {
@@ -471,29 +477,27 @@ sub edititem {
         }
         return $result if $failed;
 
-        ## Update request
-
-        # ...Update Illrequest
-        my $request = $params->{request};
-        $request->updated( dt_from_string() );
-        $request->store;
-
-        # ...Populate Illrequestattributes
-        # generate $request_details
+        my $request         = $params->{request};
         my $request_details = _get_request_details( $params, $other );
 
-        # Update request attributes using modern ORM method
-        $request->add_or_update_attributes($request_details);
-        $request->extended_attributes->search(
-            {
-                type => {
-                    -not_in => [
-                        grep { defined $request_details->{$_} && $request_details->{$_} ne '' }
-                            keys %{$request_details}
-                    ]
-                }
+        # Only a submitted core field or a custom key present when this
+        # form was opened can be cleared. Other edits may have added keys.
+        my @editable = split "\0", $other->{original_custom_key} // '';
+        push @editable, grep { exists $other->{$_} } keys %$core;
+        my @keep = grep { defined $request_details->{$_} && length $request_details->{$_} } keys %$request_details;
+
+        Koha::Database->new->schema->txn_do(
+            sub {
+                $request->updated( dt_from_string() )->store;
+                $request->extended_attributes->search(
+                    {
+                        backend => $request->backend,
+                        type    => { -in => \@editable, -not_in => [ @internal, @keep ] },
+                    }
+                )->delete;
+                $request->add_or_update_attributes($request_details);
             }
-        )->delete;
+        );
 
         ## -> create response.
         return {
