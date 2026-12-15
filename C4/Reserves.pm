@@ -203,11 +203,11 @@ sub AddReserve {
 
     $resdate ||= dt_from_string;
 
+    my $item = $checkitem ? Koha::Items->find($checkitem) : undef;
+
     # if we have an item selectionned, and the pickup branch is the same as the holdingbranch
     # of the document, we force the value $priority and $found .
-    if ( $checkitem and not C4::Context->preference('ReservesNeedReturns') ) {
-        my $item = Koha::Items->find($checkitem);    # FIXME Prevent bad calls
-
+    if ( $item and not C4::Context->preference('ReservesNeedReturns') ) {
         if (
             # If item is already checked out, it cannot be set waiting
             !$item->onloan
@@ -220,6 +220,9 @@ sub AddReserve {
 
             # If we can't hold damaged items, and it is damaged, it can't be waiting
             && ( $item->damaged && C4::Context->preference('AllowHoldsOnDamagedItems') || !$item->damaged )
+
+            # Closed stack items must be retrieved before they can wait for pickup
+            && !( C4::Context->preference('EnableClosedStackRequests') && $item->is_closed_stack )
 
             # Lastly, if this already has holds, we shouldn't make it waiting for the new hold
             && !$item->current_holds->count
@@ -831,19 +834,25 @@ sub CheckReserves {
     my @SkipHoldTrapOnNotForLoanValue = split( '\|', C4::Context->preference('SkipHoldTrapOnNotForLoanValue') );
     return if grep { $_ eq $item->notforloan } @SkipHoldTrapOnNotForLoanValue;
 
-    my $dont_trap = C4::Context->preference('TrapHoldsOnOrder') ? $item->notforloan > 0 : $item->notforloan;
-    if ( !$dont_trap ) {
-        my $effective_item_type = $item->effective_itemtype;
+    my $item_holds_only = $item->uses_closed_stack_requests;
+    unless ($item_holds_only) {
+        my $dont_trap = C4::Context->preference('TrapHoldsOnOrder') ? $item->notforloan > 0 : $item->notforloan;
+        if ( !$dont_trap ) {
+            my $effective_item_type = $item->effective_itemtype;
 
-        my $item_type = Koha::ItemTypes->find($effective_item_type);
-        return
-            if $item_type && $item_type->notforloan;
-    } else {
-        return;
+            my $item_type = Koha::ItemTypes->find($effective_item_type);
+            return
+                if $item_type && $item_type->notforloan;
+        } else {
+            return;
+        }
     }
 
     # Find this item in the reserves
-    my @reserves = _Findgroupreserve( $item->biblionumber, $item->itemnumber, $lookahead_days, $ignore_borrowers );
+    my @reserves = _Findgroupreserve(
+        $item->biblionumber, $item->itemnumber, $lookahead_days, $ignore_borrowers,
+        $item_holds_only
+    );
 
     # $priority and $highest are used to find the most important item
     # in the list returned by &_Findgroupreserve. (The lower $priority,
@@ -1592,12 +1601,16 @@ sub IsAvailableForItemLevelRequest {
         unless defined $itemtype;
     my $notforloan_per_itemtype = Koha::ItemTypes->find($itemtype)->notforloan;
 
+    # Closed stack items can be requested even if marked as "not for loan"
+    unless ( $item->uses_closed_stack_requests ) {
+        return 0
+            if $notforloan_per_itemtype
+            || $item->notforloan > 0;    # item with negative or zero notforloan value is holdable
+    }
+
     return 0
-        if $notforloan_per_itemtype
-        || $item->itemlost
-        || $item->notforloan > 0
-        ||    # item with negative or zero notforloan value is holdable
-        $item->withdrawn
+        if $item->itemlost
+        || $item->withdrawn
         || ( $item->damaged && !C4::Context->preference('AllowHoldsOnDamagedItems') );
 
     if ($pickup_branchcode) {
@@ -1613,29 +1626,34 @@ sub IsAvailableForItemLevelRequest {
             || $home_library->validate_hold_sibling( { branchcode => $pickup_branchcode } );
     }
 
-    my $on_shelf_holds = Koha::CirculationRules->get_onshelfholds_policy( { item => $item, patron => $patron } );
+    unless ( $item->uses_closed_stack_requests ) {
+        my $on_shelf_holds = Koha::CirculationRules->get_onshelfholds_policy( { item => $item, patron => $patron } );
 
-    if ( $on_shelf_holds == 1 ) {    # Allow
-        return 1;
-    } elsif ( $on_shelf_holds == 2 ) {    # If all unavailable
+        if ( $on_shelf_holds == 1 ) {
+            return 1;
+        } elsif ( $on_shelf_holds == 2 ) {
 
-        # These calculations work at the biblio level, and can be expensive
-        # we use the in-memory cache to avoid calling once per item when looping items on a biblio
+            # These calculations work at the biblio level, and can be expensive
+            # we use the in-memory cache to avoid calling once per item when looping items on a biblio
 
-        my $memory_cache = Koha::Cache::Memory::Lite->get_instance();
-        my $cache_key    = sprintf "ItemsAnyAvailableAndNotRestricted:%s:%s", $patron->id, $item->biblionumber;
+            my $memory_cache = Koha::Cache::Memory::Lite->get_instance();
+            my $cache_key    = sprintf "ItemsAnyAvailableAndNotRestricted:%s:%s", $patron->id, $item->biblionumber;
 
-        my $any_available = $memory_cache->get_from_cache($cache_key);
-        return $any_available ? 0 : 1 if defined($any_available);
+            my $any_available = $memory_cache->get_from_cache($cache_key);
+            return $any_available ? 0 : 1 if defined($any_available);
 
-        $any_available =
-            ItemsAnyAvailableAndNotRestricted( { biblionumber => $item->biblionumber, patron => $patron } );
-        $memory_cache->set_in_cache( $cache_key, $any_available );
-        return $any_available ? 0 : 1;
+            $any_available =
+                ItemsAnyAvailableAndNotRestricted( { biblionumber => $item->biblionumber, patron => $patron } );
+            $memory_cache->set_in_cache( $cache_key, $any_available );
+            return $any_available ? 0 : 1;
 
-    } else {    # on_shelf_holds == 0 [If any unavailable]
-        return $item->notforloan < 0 || $item->onloan || $item->holds->filter_by_found->count;
+        } else
+        {    # on_shelf_holds == 0 "If any unavailable" (the description is rather cryptic and could still be improved)
+            return $item->notforloan < 0 || $item->onloan || $item->holds->filter_by_found->count;
+        }
     }
+
+    return 1;
 }
 
 =head2 ItemsAnyAvailableAndNotRestricted
@@ -1773,7 +1791,9 @@ sub SuspendAll {
     $params->{borrowernumber} = $borrowernumber if $borrowernumber;
     $params->{biblionumber}   = $biblionumber   if $biblionumber;
 
-    my @holds = Koha::Holds->search($params)->as_list;
+    my $holds = Koha::Holds->search($params);
+    $holds = $holds->filter_out_closed_stack_requests if $suspend;
+    my @holds = $holds->as_list;
 
     if ($suspend) {
         map { $_->suspend_hold($suspend_until) } @holds;
@@ -1931,7 +1951,7 @@ sub FixPriority {
 
 =head2 _Findgroupreserve
 
-  @results = &_Findgroupreserve($biblionumber, $itemnumber, $lookahead, $ignore_borrowers);
+  @results = &_Findgroupreserve($biblionumber, $itemnumber, $lookahead, $ignore_borrowers, $item_holds_only);
 
 Looks for a holds-queue based item-specific match first, then for a holds-queue title-level match, returning the
 first match found.  If neither, then we look for non-holds-queue based holds.
@@ -1949,14 +1969,26 @@ This routine with either return:
 
 All return values will respect any borrowernumbers passed as arrayref in $ignore_borrowers
 
+With C<$item_holds_only>, pending holds must have been placed for the
+specific item. Existing waiting, processing or transferred holds on that
+item are still returned.
+
 =cut
 
 sub _Findgroupreserve {
-    my ( $biblionumber, $itemnumber, $lookahead, $ignore_borrowers ) = @_;
+    my ( $biblionumber, $itemnumber, $lookahead, $ignore_borrowers, $item_holds_only ) = @_;
     my $dbh = C4::Context->dbh;
 
     my $skip_non_target_holds_query     = Koha::HoldGroup::skip_non_target_holds_query('sql');
     my $skip_non_target_holds_query_sql = $skip_non_target_holds_query ? " $skip_non_target_holds_query" : '';
+
+    # Apply this before the queue can return a single target and hide a direct hold.
+    my ( $item_hold_filter, @item_hold_params ) = $item_holds_only
+        ? (
+        "AND reserves.itemnumber = ? AND (reserves.item_level_hold = 1 OR reserves.found IN ('W', 'P', 'T'))",
+        $itemnumber
+        )
+        : ('');
 
     # check for targeted match form the holds queue
     my $hold_target_query = qq{
@@ -1984,11 +2016,12 @@ sub _Findgroupreserve {
         AND hold_fill_targets.itemnumber = ?
         AND reservedate <= DATE_ADD(NOW(),INTERVAL ? DAY)
         AND suspend = 0
+        $item_hold_filter
         $skip_non_target_holds_query_sql
         ORDER BY priority
     };
     my $sth = $dbh->prepare($hold_target_query);
-    $sth->execute( $itemnumber, $lookahead || 0 );
+    $sth->execute( $itemnumber, $lookahead || 0, @item_hold_params );
     my @results;
     if ( my $data = $sth->fetchrow_hashref ) {
         push( @results, $data )
@@ -2018,11 +2051,12 @@ sub _Findgroupreserve {
           AND (reserves.itemnumber IS NULL OR reserves.itemnumber = ?)
           AND reserves.reservedate <= DATE_ADD(NOW(),INTERVAL ? DAY)
           AND suspend = 0
+          $item_hold_filter
           $skip_non_target_holds_query_sql
           ORDER BY priority
     };
     $sth = $dbh->prepare($query);
-    $sth->execute( $biblionumber, $itemnumber, $lookahead || 0 );
+    $sth->execute( $biblionumber, $itemnumber, $lookahead || 0, @item_hold_params );
     @results = ();
     while ( my $data = $sth->fetchrow_hashref ) {
         push( @results, $data )
