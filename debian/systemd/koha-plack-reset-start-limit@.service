@@ -1,0 +1,9 @@
+[Unit]
+Description=Reset the Koha Plack start rate counter for %i
+Before=koha-plack@%i.service
+# Each successful Plack stop can schedule this helper.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-ask-password reset-failed koha-plack@%i.service
