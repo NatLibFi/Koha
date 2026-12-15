@@ -50,6 +50,10 @@ use File::Spec;
 use C4::Context;
 use Koha;
 
+# Our package builder expands this marker. A source checkout keeps Koha's
+# original URLs, including its versioned filenames and lookup rules.
+use constant KK_BUILD => '%OUR_PACKAGE_VERSION%';
+
 =head1 FUNCTIONS
 
 =head2 new
@@ -146,7 +150,9 @@ sub url {
     foreach my $dir (@dirs) {
         my $abspath = File::Spec->catfile( $root, $dir, $filename );
         if ( -e $abspath ) {
-            return File::Spec->catfile( $interface, $dir, $dirname, "${basename}_${version}${suffix}" );
+            my $url = File::Spec->catfile( $interface, $dir, $dirname, "${basename}_${version}${suffix}" );
+            $url .= '?kk=' . KK_BUILD if KK_BUILD =~ /^\d/ && ( $type eq 'js' || $type eq 'css' );
+            return $url;
         }
     }
 }
