@@ -298,6 +298,7 @@ foreach my $branchcode (@branchcodes) {    #BEGIN BRANCH LOOP
             module         => 'reserves',
             letter_code    => $lettercode,
             borrowernumber => $patron->borrowernumber,
+            lang           => $patron->lang,
             branchcode     => $branchcode,
             tables         => {
                 borrowers => $patron->borrowernumber,
