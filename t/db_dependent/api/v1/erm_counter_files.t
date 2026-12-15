@@ -18,15 +18,25 @@
 # along with Koha; if not, see <https://www.gnu.org/licenses>.
 
 use Modern::Perl;
+use utf8;
 
 use Test::NoWarnings;
-use Test::More tests => 4;
+use Test::More tests => 5;
 use Test::Mojo;
+
+use Digest::SHA    qw( sha256_hex );
+use File::Basename qw( dirname );
+use File::Slurp    qw( read_file );
+use JSON           qw( decode_json );
+use MIME::Base64   qw( encode_base64 );
 
 use t::lib::TestBuilder;
 use t::lib::Mocks;
 
 use Koha::ERM::EUsage::CounterFiles;
+use Koha::ERM::EUsage::SushiCounter;
+use Koha::ERM::EUsage::UsageDataProviders;
+use Koha::BackgroundJobs;
 use Koha::Database;
 
 my $schema  = Koha::Database->new->schema;
@@ -162,6 +172,93 @@ subtest 'get() tests' => sub {
         ->json_is( '/error' => 'COUNTER file not found' );
 
     $schema->storage->txn_rollback;
+};
+
+subtest 'uploaded COUNTER files retain their bytes through background processing and download' => sub {
+
+    $schema->storage->txn_begin;
+    t::lib::Mocks::mock_preference( 'JobsNotificationMethod', 'polling' );
+
+    my $librarian = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2**28 } } );
+    my $password  = 'thePassword123';
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $userid = $librarian->userid;
+    t::lib::Mocks::mock_userenv( { patron => $librarian } );
+
+    my $response_file = dirname(__FILE__) . '/../../data/erm/eusage/COUNTER_5/TR_J1.json';
+    for my $case (
+        { name => 'ASCII', title => 'Education and Training' },
+        { name => 'UTF-8', title => 'Ґрунт äöå 日本語 📚' },
+        { name => 'UTF-8 with BOM and CRLF', title => 'Ґрунт äöå 日本語 📚', bom => 1 },
+        )
+    {
+        subtest $case->{name} => sub {
+            my $response = decode_json( read_file($response_file) );
+            $response->{Report_Items}->[0]->{Title} = $case->{title};
+            my $csv = Koha::ERM::EUsage::SushiCounter->new( { response => $response } )->get_COUNTER_from_SUSHI;
+            if ( $case->{bom} ) {
+                $csv =~ s/\r?\n/\r\n/g;
+                $csv = "\xEF\xBB\xBF" . $csv;
+            }
+            my $provider    = $builder->build_object( { class => 'Koha::ERM::EUsage::UsageDataProviders' } );
+            my $provider_id = $provider->id;
+            $t->post_ok(
+                "//$userid:$password\@/api/v1/erm/usage_data_providers/$provider_id/process_COUNTER_file" => json => {
+                    usage_data_provider_id => $provider_id,
+                    filename               => 'report.csv',
+                    file_content           => encode_base64( $csv, '' ),
+                }
+            )->status_is(200);
+
+            my $job_id = $t->tx->res->json->{jobs}->[0]->{job_id};
+            my $job    = Koha::BackgroundJobs->find($job_id);
+
+            # Use the persisted JSON arguments, as the worker does, rather than
+            # passing the original in-memory file straight to process().
+            $job->process( $job->decoded_data );
+            is( $job->get_from_storage->status, 'finished', 'Upload job finished' );
+
+            my $file = $provider->counter_files->single;
+            my ($stored_hash) = $schema->storage->dbh->selectrow_array(
+                'SELECT SHA2(file_content, 256) FROM erm_counter_files WHERE erm_counter_files_id = ?',
+                undef, $file->id
+            );
+            is( $stored_hash, sha256_hex($csv), 'The database stores the original file octets' );
+            $t->get_ok( "//$userid:$password\@/api/v1/erm/counter_files/" . $file->id . '/file/content' )
+                ->status_is(200);
+
+            # content_is() compares decoded text; the download must preserve octets.
+            is( sha256_hex( $t->tx->res->body ), sha256_hex($csv), 'Download contains the original file octets' );
+
+            my $titles = $schema->resultset('ErmUsageTitle')->search( { usage_data_provider_id => $provider_id } );
+            is( $titles->count, 2, 'Both usage titles imported' );
+            ok( $titles->search( { title => $case->{title} } )->count, 'Non-ASCII title imported without mojibake' );
+            is(
+                $schema->resultset('ErmUsageMus')->search( { usage_data_provider_id => $provider_id } )->count,
+                22, 'Monthly usage entries imported'
+            );
+            is(
+                $schema->resultset('ErmUsageYus')->search( { usage_data_provider_id => $provider_id } )->count,
+                6, 'Yearly usage entries rebuilt'
+            );
+            my $expected_total = 0;
+            for my $item ( @{ $response->{Report_Items} } ) {
+                for my $performance ( @{ $item->{Performance} } ) {
+                    $expected_total += $_->{Count} for @{ $performance->{Instance} };
+                }
+            }
+            my ($monthly_total) = $schema->storage->dbh->selectrow_array(
+                'SELECT SUM(usage_count) FROM erm_usage_mus WHERE usage_data_provider_id = ?', undef, $provider_id );
+            is( $monthly_total, $expected_total, 'Monthly counts equal the source report' );
+            my ($yearly_total) = $schema->storage->dbh->selectrow_array(
+                'SELECT SUM(totalcount) FROM erm_usage_yus WHERE usage_data_provider_id = ?', undef, $provider_id );
+            is( $yearly_total, $expected_total, 'Yearly totals equal the source report' );
+            done_testing;
+        };
+    }
+
+    $schema->storage->txn_rollback;
+    done_testing;
 };
 
 subtest 'delete() tests' => sub {
