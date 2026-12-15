@@ -1394,6 +1394,10 @@
                 var anchor = $(event.relatedTarget);
                 var n = anchor.data("row");
                 var row = api.row(n).data();
+                if (!row) {
+                    event.preventDefault();
+                    return;
+                }
 
                 var modal = $(this);
                 modal.data("row", JSON.parse(JSON.stringify(row)));
