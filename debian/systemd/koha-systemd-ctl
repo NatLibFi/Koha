@@ -42,7 +42,7 @@ if [ "${1:-}" = "zebra-enabled" ]; then
     if [ -r /etc/default/koha-common ]; then
         . /etc/default/koha-common
     fi
-    [ "${USE_ZEBRA_SEARCH:-yes}" = "yes" ]
+    [ "${USE_ZEBRA_SEARCH:-no}" = "yes" ]
     exit $?
 fi
 

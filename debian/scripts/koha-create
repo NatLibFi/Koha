@@ -909,7 +909,7 @@ then
     fi
     service apache2 restart
 
-    if [ "${USE_ZEBRA_SEARCH:-yes}" = "yes" ]; then
+    if [ "${USE_ZEBRA_SEARCH:-no}" = "yes" ]; then
         # Enable & start Zebra. The --enable calls are systemd-only no-ops on
         # SysV and must not abort instance creation (the database and vhost
         # already exist at this point), hence the || true.

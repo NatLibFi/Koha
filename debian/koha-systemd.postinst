@@ -64,10 +64,15 @@ enable_existing_instances() {
     for instance in $(koha-list --enabled 2>/dev/null); do
         # Always on
         systemctl enable "koha-create-dirs@${instance}.service" 2>/dev/null || true
-        systemctl enable "koha-zebra@${instance}.service" 2>/dev/null || true
         systemctl enable "koha-worker@${instance}.service" 2>/dev/null || true
         systemctl enable "koha-worker-long_tasks@${instance}.service" 2>/dev/null || true
         systemctl enable "koha@${instance}.target" 2>/dev/null || true
+
+        # Legacy defaults may omit the switch. SysV only started Zebra
+        # on explicit opt-in, independently of the indexer selection.
+        if [ "${USE_ZEBRA_SEARCH:-no}" = "yes" ]; then
+            systemctl enable "koha-zebra@${instance}.service" 2>/dev/null || true
+        fi
 
         # Plack: the init script started it for "koha-list --enabled --plack"
         # (Apache configuration), so do the same rather than for everyone.

@@ -58,7 +58,7 @@ do_start()
 {
     # We insure all required directories exist, including disabled ones.
     koha-create-dirs $(koha-list)
-    if [ "${USE_ZEBRA_SEARCH:-yes}" = "yes" ]; then
+    if [ "${USE_ZEBRA_SEARCH:-no}" = "yes" ]; then
         koha-zebra --start $(koha-list --enabled)
     fi
     koha-sip   --start $(koha-list --enabled --sip)
@@ -102,7 +102,7 @@ do_stop()
 # Function that sends a SIGHUP to the daemon/service
 #
 do_reload() {
-    if [ "${USE_ZEBRA_SEARCH:-yes}" = "yes" ]; then
+    if [ "${USE_ZEBRA_SEARCH:-no}" = "yes" ]; then
         koha-zebra --restart $(koha-list --enabled)
     fi
     koha-sip   --restart $(koha-list --enabled --sip)
