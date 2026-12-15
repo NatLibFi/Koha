@@ -33,6 +33,8 @@ use Carp qw( croak );
 use Digest::MD5 qw( md5_base64 );
 use CGI::Session;
 use CGI::Session::ErrorHandler;
+use JSON      qw( decode_json );
+use Try::Tiny qw( catch try );
 use URI;
 use URI::QueryParam;
 use List::MoreUtils qw( uniq );
@@ -47,6 +49,7 @@ use Koha::Logger;
 use Koha::Caches;
 use Koha::AuthUtils qw( get_script_name hash_password );
 use Koha::Auth::TwoFactorAuth;
+use Koha::Auth::WebAuthn;
 use Koha::Checkouts;
 use Koha::DateUtils qw( dt_from_string );
 use Koha::Library::Groups;
@@ -55,6 +58,7 @@ use Koha::Cash::Registers;
 use Koha::Desks;
 use Koha::Patrons;
 use Koha::Patron::Consents;
+use Koha::Policy::Patrons::TwoFactorAuth;
 use List::MoreUtils qw( any );
 use Encode;
 use C4::Auth_with_shibboleth qw( shib_ok get_login_shib login_shib_url logout_shib checkpw_shib );
@@ -65,6 +69,7 @@ use Koha::Auth::Permissions;
 use Koha::Token;
 use Koha::Exceptions::Token;
 use Koha::Session;
+use Koha::WebauthnCredentials;
 
 # use utf8;
 
@@ -885,15 +890,21 @@ sub checkauth {
     # This parameter is the name of the CAS server we want to authenticate against,
     # when using authentication against multiple CAS servers, as configured in Auth_cas_servers.yaml
     my $casparam = $query->param('cas');
-    my $q_userid = $query->param('login_userid') // '';
+
+    # A passkey replaces the username and the password, it tells who the user is
+    my $request_method = $query->request_method // q{};
+    my $login_passkey =
+           $type ne 'opac'
+        && $request_method eq 'POST'
+        && Koha::Policy::Patrons::TwoFactorAuth->is_passkey_login_available ? $query->param('login_passkey') : undef;
+    my $passkey_method;
+    my $q_userid = $login_passkey ? q{} : $query->param('login_userid') // '';
 
     my $session;
     my $invalid_otp_token;
-    my $require_2FA = (
-        $type ne "opac"    # Only available for the staff interface
-            && C4::Context->preference('TwoFactorAuthentication') ne "disabled"
-        )                  # If "enabled" or "enforced"
-        ? 1 : 0;
+    my $invalid_webauthn_response;
+    my $require_2FA = $type ne "opac"    # Only available for the staff interface
+        && Koha::Policy::Patrons::TwoFactorAuth->is_enabled;
 
     # Basic authentication is incompatible with the use of Shibboleth,
     # as Shibboleth may return REMOTE_USER as a Shibboleth attribute,
@@ -939,26 +950,40 @@ sub checkauth {
             :                                       'failed';
 
         # We are at the second screen if the waiting-for-2FA is set in session
-        # and otp_token param has been passed
+        # and otp_token or webauthn_response param has been passed
+        my $otp_token         = $query->param('otp_token');
+        my $webauthn_response = $query->param('webauthn_response');
         if (   $require_2FA
             && $auth_state eq 'additional-auth-needed'
-            && ( my $otp_token = $query->param('otp_token') ) )
+            && ( $otp_token || $webauthn_response ) )
         {
-            my $patron   = Koha::Patrons->find( { userid => $userid } );
-            my $auth     = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
-            my $verified = $auth->verify($otp_token);
-            $auth->clear;
-            if ($verified) {
+            my $patron = Koha::Patrons->find( { userid => $userid } );
+            my $policy = $patron->two_factor_policy( { used_method => $session->param('2FA-method') } );
+            my $used_method;
+            if ($webauthn_response) {
+                my $credential = _verify_webauthn_response( $policy, $session, $webauthn_response );
+                $used_method = $credential->method if $credential;
+            } elsif ( $policy->accepts_code ) {
+                my $auth = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
+                $used_method = 'otp' if $auth->verify($otp_token);
+                $auth->clear;
+            }
 
-                # The token is correct, the user is fully logged in!
-                $auth_state = 'completed';
-                $session->param( 'waiting-for-2FA',       0 );
-                $session->param( 'waiting-for-2FA-setup', 0 );
+            if ($used_method) {
+
+                # The second factor is correct, the user is fully logged in unless a stronger one is required
+                $auth_state = _next_auth_state( $patron, $session, $used_method );
 
                 # This is an ugly trick to pass the test
                 # $query->param('koha_login_context') && ( $q_userid ne $userid )
                 # few lines later
                 $q_userid = $userid;
+            } elsif ($webauthn_response) {
+
+                # A signature cannot be guessed, there is no need to count the attempts
+                logaction( 'AUTH', 'FAILURE', $patron->id, "Invalid passkey or security key for $userid", $type )
+                    if C4::Context->preference('AuthFailureLog');
+                $invalid_webauthn_response = 1;
             } else {
                 logaction( 'AUTH', 'FAILURE', $patron->id, "Invalid two-factor code for $userid", $type )
                     if C4::Context->preference('AuthFailureLog');
@@ -1032,8 +1057,6 @@ sub checkauth {
         }
     }
 
-    my $request_method = $query->request_method // q{};
-
     if ( $auth_state eq 'failed' || $logout ) {
         $sessionID = undef;
         $userid    = undef;
@@ -1100,6 +1123,7 @@ sub checkauth {
         }
         if (   ( $cas && $query->param('ticket') )
             || $q_userid
+            || $login_passkey
             || ( $shib && $shib_login )
             || $pki_field ne 'None'
             || $emailaddress )
@@ -1121,7 +1145,17 @@ sub checkauth {
 
             # If shib login and match were successful, skip further login methods
             unless ($shibSuccess) {
-                if ( $cas && $query->param('ticket') ) {
+                if ($login_passkey) {
+                    my ( $patron, $method ) =
+                        _verify_login_passkey( $login_passkey, scalar $query->cookie('CGISESSID') );
+                    if ($patron) {
+                        $q_userid       = $patron->userid;    # The login page tells if the account cannot be used
+                        $passkey_method = $method;
+                        ( $return, $cardnumber, $userid ) =
+                            _check_account( $patron, 1, $patron->cardnumber, $patron->userid );
+                    }
+                    $info{'invalid_passkey'} = 1 unless $return;
+                } elsif ( $cas && $query->param('ticket') ) {
                     my $retuserid;
                     my $patron;
                     ( $return, $cardnumber, $retuserid, $patron, $cas_ticket ) =
@@ -1402,19 +1436,10 @@ sub checkauth {
         # Auth is completed unless an additional auth is needed
         if ($require_2FA) {
             my $patron = Koha::Patrons->find( { userid => $userid } );
-            if ( C4::Context->preference('TwoFactorAuthentication') eq "enforced"
-                && $patron->auth_method eq 'password' )
-            {
-                $auth_state = 'setup-additional-auth-needed';
-                $session->param( 'waiting-for-2FA-setup', 1 );
-                %info = ();    # We remove the warnings/errors we may have set incorrectly before
-            } elsif ( $patron->auth_method eq 'two-factor' ) {
+            $auth_state = _next_auth_state( $patron, $session, $passkey_method );
 
-                # Ask for the OTP token
-                $auth_state = 'additional-auth-needed';
-                $session->param( 'waiting-for-2FA', 1 );
-                %info = ();    # We remove the warnings/errors we may have set incorrectly before
-            }
+            # We remove the warnings/errors we may have set incorrectly before
+            %info = () if $auth_state ne 'completed';
         }
     }
 
@@ -1447,6 +1472,22 @@ sub checkauth {
 
         if ( !$skip_csrf_check && $query->param('invalid_csrf_token') ) {
             Koha::Exceptions::Token::WrongCSRFToken->throw;
+        }
+
+        # The same response of a passkey cannot be sent again, so reloading the page would be a failed login.
+        # There is no redirect if the login has interrupted an operation, that one needs a POST request.
+        if (   $passkey_method
+            && $auth_state eq 'completed'
+            && ( $op // q{} ) !~ m{^cud-}
+            && !$params->{do_not_print} )
+        {
+            my $uri = URI->new( get_script_name() );
+            $uri->query( $query->query_string =~ tr/;/&/r );    # Scripts in the browser do not know the semicolon
+            $uri->query_param_delete($_)
+                foreach qw( login_passkey login_userid login_password login_op koha_login_context csrf_token ),
+                qw( branch desk_id register_id );
+            print $query->redirect( -uri => $uri->as_string, -cookie => $cookie, -status => '303 See other' );
+            safe_exit;
         }
 
         # In case, that this request was a login attempt, we want to prevent that users can repost the opac login
@@ -1484,7 +1525,7 @@ sub checkauth {
 
     # get the inputs from the incoming query
     my @inputs          = ();
-    my @inputs_to_clean = qw( login_userid login_password ticket logout.x otp_token );
+    my @inputs_to_clean = qw( login_userid login_password login_passkey ticket logout.x otp_token webauthn_response );
     foreach my $name ( param $query ) {
         next if grep { $name eq $_ } @inputs_to_clean;
         my @value = $query->multi_param($name);
@@ -1539,17 +1580,28 @@ sub checkauth {
         auth_error                            => $auth_error,
     );
 
+    $template->param( passkey_login => Koha::Policy::Patrons::TwoFactorAuth->is_passkey_login_available )
+        if $type ne 'opac';
     $template->param( SCO_login   => 1 ) if ( $query->param('sco_user_login') );
     $template->param( SCI_login   => 1 ) if ( $query->param('sci_user_login') );
     $template->param( OpacPublic  => C4::Context->preference("OpacPublic") );
     $template->param( loginprompt => 1 ) unless $info{'nopermission'};
     if ( $auth_state eq 'additional-auth-needed' ) {
-        my $patron = Koha::Patrons->find( { userid => $userid } );
+        my $patron      = Koha::Patrons->find( { userid => $userid } );
+        my $policy      = $patron->two_factor_policy( { used_method => $session->param('2FA-method') } );
+        my $credentials = $policy->accepted_credentials;
         $template->param(
-            TwoFA_prompt         => 1,
-            invalid_otp_token    => $invalid_otp_token,
-            notice_email_address => $patron->notice_email_address,    # We could also pass logged_in_user if necessary
+            TwoFA_prompt              => 1,
+            accepts_code              => $policy->accepts_code,
+            invalid_otp_token         => $invalid_otp_token,
+            invalid_webauthn_response => $invalid_webauthn_response,
+            notice_email_address      => $patron->notice_email_address, # We could also pass logged_in_user if necessary
         );
+        $template->param(
+            webauthn_options => Koha::Auth::WebAuthn->new->second_factor_options(
+                { credentials => $credentials, session_id => $session->id }
+            )
+        ) if $credentials->count;
     }
 
     if ( $auth_state eq 'setup-additional-auth-needed' ) {
@@ -1557,6 +1609,8 @@ sub checkauth {
         $template->param(
             TwoFA_setup          => 1,
             notice_email_address => $patron->notice_email_address,
+            policy               => $patron->two_factor_policy( { used_method => $session->param('2FA-method') } ),
+            webauthn_unavailable_reason => Koha::Auth::WebAuthn->unavailable_reason,
         );
     }
 
@@ -1630,6 +1684,93 @@ sub checkauth {
 
     C4::Output::output_html_with_http_headers( $query, $cookie, $template->output );
     safe_exit;
+}
+
+=head2 _next_auth_state
+
+  my $auth_state = _next_auth_state( $patron, $session, $used_method );
+
+Called when the password or the second factor is correct. Returns the state of the login and stores it
+in the session. C<$used_method> is the second factor, see L<Koha::Policy::Patrons::TwoFactorAuth>.
+
+=cut
+
+sub _next_auth_state {
+    my ( $patron, $session, $used_method ) = @_;
+
+    my $auth_state = $patron->two_factor_policy( { used_method => $used_method } )->next_step;
+    $session->param( '2FA-method',            $used_method );
+    $session->param( 'waiting-for-2FA',       $auth_state eq 'additional-auth-needed'       ? 1 : 0 );
+    $session->param( 'waiting-for-2FA-setup', $auth_state eq 'setup-additional-auth-needed' ? 1 : 0 );
+
+    return $auth_state;
+}
+
+=head2 _verify_webauthn_response
+
+  my $credential = _verify_webauthn_response( $policy, $session, $webauthn_response );
+
+Returns the passkey or security key that the patron has used for the second step of this login,
+or nothing if the response of the browser is not valid. Only the log tells why.
+
+=cut
+
+sub _verify_webauthn_response {
+    my ( $policy, $session, $webauthn_response ) = @_;
+
+    return try {
+        Koha::Auth::WebAuthn->new->verify_second_factor(
+            {
+                credentials => $policy->accepted_credentials,
+                session_id  => $session->id,
+                response    => decode_json($webauthn_response),
+            }
+        );
+    } catch {
+        my $patron_id = $session->param('number');
+        Koha::Logger->get->warn("Passkey or security key of patron $patron_id refused: $_");
+        return;
+    };
+}
+
+=head2 _verify_login_passkey
+
+  my ( $patron, $method ) = _verify_login_passkey( $login_passkey, $session_id );
+
+Returns the patron who logs in with a passkey or security key instead of the username and password, and
+which of the two it is. Returns nothing if the response of the browser is not valid or if this patron has to
+enter the password. Only the log tells why.
+
+=cut
+
+sub _verify_login_passkey {
+    my ( $login_passkey, $session_id ) = @_;
+
+    my ( $patron, $method ) = try {
+        my $credential = Koha::Auth::WebAuthn->new->verify_login(
+            {
+                credentials => Koha::WebauthnCredentials->new->filter_by_usable,
+                session_id  => $session_id,
+                response    => decode_json($login_passkey),
+            }
+        );
+        my $patron = Koha::Patrons->find( $credential->borrowernumber );
+        die sprintf "Patron %s has to enter the password\n", $patron->id
+            unless $patron->userid && $patron->two_factor_policy->can_replace_password( $credential->method );
+
+        ( $patron, $credential->method );
+    } catch {
+        Koha::Logger->get->warn("Login with a passkey or security key refused: $_");
+        ();
+    };
+
+    if ( $patron && C4::Context->preference('AuthSuccessLog') ) {
+        logaction( 'AUTH', 'SUCCESS', $patron->id, 'Valid passkey or security key for ' . $patron->userid, 'intranet' );
+    } elsif ( !$patron && C4::Context->preference('AuthFailureLog') ) {
+        logaction( 'AUTH', 'FAILURE', 0, 'Passkey or security key refused', 'intranet' );
+    }
+
+    return $patron ? ( $patron, $method ) : ();
 }
 
 =head2 check_api_auth
@@ -1952,7 +2093,7 @@ sub check_cookie_auth {
                 }
 
                 C4::Context->set_userenv_from_session($session);
-                if ( C4::Context->preference('TwoFactorAuthentication') ne 'disabled' ) {
+                if ( Koha::Policy::Patrons::TwoFactorAuth->is_enabled ) {
                     return ( "additional-auth-needed", $session )
                         if $session->param('waiting-for-2FA');
 
@@ -2066,8 +2207,6 @@ sub checkpw {
     my $shib       = C4::Context->config('useshibboleth') && shib_ok();
     my $shib_login = $shib ? get_login_shib() : undef;
 
-    my $anonymous_patron = C4::Context->preference('AnonymousPatron');
-
     my @return;
     my $check_internal_as_fallback = 0;
     my $passwd_ok                  = 0;
@@ -2141,19 +2280,12 @@ sub checkpw {
         push @return, $patron if $check_internal_as_fallback;    # We pass back the patron if authentication fails
     }
 
-    if ($patron) {
-        if ( $patron->account_locked ) {
-            @return = ();
-        } elsif ($passwd_ok) {
-            $patron->update( { login_attempts => 0 } );
-            if ( defined($anonymous_patron) && ( $patron->borrowernumber eq $anonymous_patron ) ) {
-                @return = ( -3, $patron );
-            } elsif ( $patron->password_expired ) {
-                @return = ( -2, $patron );
-            }
-        } else {
-            $patron->update( { login_attempts => $patron->login_attempts + 1 } );
-        }
+    if ( $patron && $passwd_ok ) {
+        @return = _check_account( $patron, @return );
+    } elsif ( $patron && $patron->account_locked ) {
+        @return = ();
+    } elsif ($patron) {
+        $patron->update( { login_attempts => $patron->login_attempts + 1 } );
     }
 
     # Optionally log success or failure
@@ -2164,6 +2296,28 @@ sub checkpw {
     }
 
     return @return;
+}
+
+=head2 _check_account
+
+  my @return = _check_account( $patron, @success );
+
+Called when somebody has proved who they are. Returns what L</checkpw> returns: C<@success> if they can log
+in, C<( -3, $patron )> for the anonymous patron, C<( -2, $patron )> if the password has expired and nothing
+if the account is locked.
+
+=cut
+
+sub _check_account {
+    my ( $patron, @success ) = @_;
+
+    return if $patron->account_locked;
+
+    $patron->update( { login_attempts => 0 } );
+
+    return ( -3, $patron ) if $patron->is_anonymous;
+    return ( -2, $patron ) if $patron->password_expired;
+    return @success;
 }
 
 =head2 checkpw_internal

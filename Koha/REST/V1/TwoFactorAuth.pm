@@ -53,6 +53,9 @@ sub send_otp_token {
     }
 
     my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
+    unless ( $patron->two_factor_policy->accepts_code ) {
+        return $c->render( status => 403, openapi => { error => 'code_not_accepted' } );
+    }
 
     return try {
 

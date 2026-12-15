@@ -1,5 +1,6 @@
 [% USE raw %]
 [% USE Koha %]
+[% USE KohaDates %]
 [% USE Asset %]
 [% PROCESS 'i18n.inc' %]
 [% SET footerjs = 1 %]
@@ -44,65 +45,163 @@
 
     <h1>Manage two-factor authentication</h1>
 
-    [% IF ( missing_key ) %]
-        <div id="error_message" class="alert alert-info">
-            <p> Operation cannot proceed, please define an encryption key in your configuration. </p>
-        </div>
-    [% ELSE %]
-        [% PROCESS registration_form %]
+    [% UNLESS another_user || can_change %]
+        <div class="alert alert-info">For security reasons, please <a href="/cgi-bin/koha/members/two_factor_auth.pl?logout.x=1">log in again</a> before you change how you log in.</div>
+    [% END %]
 
-        <div id="registration-status">
-            <div id="registration-status-enabled" [% IF !patron.has_2fa_enabled %]style="display: none;"[% END %]>
-                [% IF another_user %]
-                    <div class="alert alert-success two-factor-status">
-                        <strong>Two-factor authentication: Enabled</strong>
-                        <p>[% patron.firstname | html %] [% patron.surname | html %] has two-factor authentication enabled for enhanced account security.</p>
-                    </div>
-                [% ELSE %]
-                    <div class="alert alert-success two-factor-status">
-                        <strong>Two-factor authentication: Enabled</strong>
-                        <p>Your account is protected with two-factor authentication.</p>
-                    </div>
-                [% END %]
+    <div id="registration-status" class="mb-3">
+        <div id="registration-status-enabled" style="[% IF !patron.has_2fa_enabled %]display: none;[% END %]">
+            [% IF another_user %]
+                <div class="alert alert-success two-factor-status">
+                    <strong>Two-factor authentication: Enabled</strong>
+                    <p>[% patron.firstname | html %] [% patron.surname | html %] has two-factor authentication enabled for enhanced account security.</p>
+                </div>
+            [% ELSE %]
+                <div class="alert alert-success two-factor-status">
+                    <strong>Two-factor authentication: Enabled</strong>
+                    <p>Your account is protected with two-factor authentication.</p>
+                </div>
+            [% END %]
 
-                <form id="two-factor-auth" action="/cgi-bin/koha/members/two_factor_auth.pl" method="post">
+            [% IF another_user || ( can_change && policy.can_disable ) %]
+                <form
+                    id="two-factor-auth"
+                    action="/cgi-bin/koha/members/two_factor_auth.pl"
+                    method="post"
+                    data-confirmation-msg="[% t('Disable two-factor authentication? All passkeys, security keys and codes of this account will be removed.') | html %]"
+                >
                     [% INCLUDE 'csrf-token.inc' %]
                     <input type="hidden" name="op" value="cud-disable-2FA" />
                     <input type="hidden" name="borrowernumber" value="[% patron.id | html %]" />
-                    <input type="submit" value="Disable two-factor authentication" />
-                </form>
-            </div>
-
-            <div id="registration-status-disabled" [% IF patron.has_2fa_enabled %]style="display: none;"[% END %]>
-                [% IF another_user %]
-                    <div class="alert alert-info two-factor-status">
-                        <strong>Two-factor authentication: Disabled</strong>
-                        <p>[% patron.firstname | html %] [% patron.surname | html %] does not have two-factor authentication enabled.</p>
-                    </div>
-                [% ELSE %]
-                    <div class="alert alert-info two-factor-status">
-                        <strong>Two-factor authentication: Disabled</strong>
-                        <p>Your account is not protected with two-factor authentication.</p>
-                    </div>
-                [% END %]
-                [% IF another_user %]
-                    <div class="alert alert-warning">
-                        <strong>Two-factor authentication setup restricted</strong>
-                        <p>Two-factor authentication can only be enabled by <strong>[% patron.firstname | html %] [% patron.surname | html %]</strong> themselves, as it requires their personal authenticator device.</p>
-                        <p>As a superlibrarian, you can:</p>
-                        <ul>
-                            <li>Disable their 2FA if they lose access to their device</li>
-                            <li>Instruct them to visit <em>Your account → Two-factor authentication</em> to set it up</li>
-                        </ul>
-                    </div>
-                [% ELSE %]
-                    [% IF Koha.Preference('TwoFactorAuthentication') == 'enforced' %]
-                        <div>Two-factor authentication is mandatory to login. If you do not enable now it will be asked at your next login.</div>
+                    [% IF credentials.count %]
+                        <input type="submit" value="Disable two-factor authentication and remove all keys" />
+                    [% ELSE %]
+                        <input type="submit" value="Disable two-factor authentication" />
                     [% END %]
+                </form>
+            [% ELSIF !policy.can_disable %]
+                <p class="hint">Two-factor authentication is required for your account, so you cannot disable it.</p>
+            [% END %]
+        </div>
 
-                    <input id="enable-2FA" class="btn btn-primary" type="submit" value="Enable two-factor authentication" />
+        <div id="registration-status-disabled" style="[% IF patron.has_2fa_enabled %]display: none;[% END %]">
+            [% IF another_user %]
+                <div class="alert alert-info two-factor-status">
+                    <strong>Two-factor authentication: Disabled</strong>
+                    <p>[% patron.firstname | html %] [% patron.surname | html %] does not have two-factor authentication enabled.</p>
+                </div>
+            [% ELSE %]
+                <div class="alert alert-info two-factor-status">
+                    <strong>Two-factor authentication: Disabled</strong>
+                    <p>Your account is not protected with two-factor authentication.</p>
+                </div>
+            [% END %]
+            [% IF another_user %]
+                <div class="alert alert-warning">
+                    <strong>Two-factor authentication setup restricted</strong>
+                    <p>Two-factor authentication can only be enabled by <strong>[% patron.firstname | html %] [% patron.surname | html %]</strong> themselves, as it requires their personal authenticator device.</p>
+                    <p>As a superlibrarian, you can:</p>
+                    <ul>
+                        <li>Disable their 2FA if they lose access to their device</li>
+                        <li>Instruct them to visit <em>Your account → Two-factor authentication</em> to set it up</li>
+                    </ul>
+                </div>
+            [% ELSIF policy.requirement != 'enabled' %]
+                <div>Two-factor authentication is mandatory to login. If you do not enable now it will be asked at your next login.</div>
+            [% END %]
+        </div>
+    </div>
+
+    [% IF credentials.count || can_change %]
+        <div class="page-section" id="webauthn_credentials">
+            <h2>Passkeys and security keys</h2>
+
+            [% IF credentials.count %]
+                <table class="mb-3">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Added on</th>
+                            <th>Last used</th>
+                            [% IF can_change %]<th>Actions</th>[% END %]
+                        </tr>
+                    </thead>
+                    <tbody>
+                        [% FOREACH credential IN credentials %]
+                            <tr>
+                                <td>[% credential.nickname | html %]</td>
+                                <td>
+                                    [% IF credential.method == 'security_key' %]<span>Security key</span>[% ELSE %]<span>Passkey</span>[% END %]
+                                    [% IF policy.is_passkey_login_available && !credential.passwordless %]
+                                        <div class="hint">Only after the password</div>
+                                    [% END %]
+                                </td>
+                                <td>[% credential.created_date | $KohaDates with_hours => 1 %]</td>
+                                <td>[% credential.last_used_date | $KohaDates with_hours => 1 %]</td>
+                                [% IF can_change %]
+                                    <td class="actions">
+                                        [% IF policy.can_remove(credential) %]
+                                            <form action="/cgi-bin/koha/members/two_factor_auth.pl" method="post" data-confirmation-msg="[% t('Remove this passkey or security key?') | html %]">
+                                                [% INCLUDE 'csrf-token.inc' %]
+                                                <input type="hidden" name="op" value="cud-remove-key" />
+                                                <input type="hidden" name="webauthn_credential_id" value="[% credential.id | html %]" />
+                                                <button type="submit" class="btn btn-default btn-xs"><i class="fa fa-trash-can" aria-hidden="true"></i> Remove</button>
+                                            </form>
+                                        [% ELSIF credentials.count > 1 %]
+                                            <span class="hint text-wrap">To remove it, log in again with another one</span>
+                                        [% ELSE %]
+                                            <span class="hint text-wrap">The last one cannot be removed</span>
+                                        [% END %]
+                                    </td>
+                                [% END %]
+                            </tr>
+                        [% END %]
+                    </tbody>
+                </table>
+            [% END %]
+
+            [% IF can_change %]
+                [% IF webauthn_unavailable_reason == 'base_url' %]
+                    <div class="alert alert-info">Passkeys and security keys cannot be used, the system preference staffClientBaseURL has to contain an address with https and a host name.</div>
+                [% ELSIF !policy.can_add('security_key') %]
+                    [% PROCESS login_again %]
+                [% ELSE %]
+                    [% PROCESS add_key_form next_page => '/cgi-bin/koha/members/two_factor_auth.pl' %]
+                    <p class="hint">It is recommended to have at least two, in case you lose one of them.</p>
                 [% END %]
-            </div>
+            [% END %]
+        </div>
+    [% END %]
+
+    [% IF ( can_change && policy.can_add('otp') ) || ( !another_user && policy.accepts_code ) %]
+        <div class="page-section" id="authenticator_app">
+            <h2>Authenticator app</h2>
+            [% IF !policy.can_add('otp') %]
+                [% IF Koha.Preference('TwoFactorAuthenticationEmailFallback') && patron.notice_email_address %]
+                    <p>You can confirm your login with a code from your app or by email.</p>
+                [% ELSE %]
+                    <p>You can confirm your login with a code from your app.</p>
+                [% END %]
+                [% IF can_change && policy.can_remove_codes %]
+                    <form action="/cgi-bin/koha/members/two_factor_auth.pl" method="post" data-confirmation-msg="[% t('Stop using codes to log in? You can set them up again afterwards.') | html %]">
+                        [% INCLUDE 'csrf-token.inc' %]
+                        <input type="hidden" name="op" value="cud-remove-codes" />
+                        <button type="submit" class="btn btn-default btn-xs"><i class="fa fa-trash-can" aria-hidden="true"></i> Remove</button>
+                    </form>
+                [% ELSIF can_change && credentials.count %]
+                    <p class="hint">To remove it, log in again with a passkey or security key</p>
+                [% ELSIF can_change %]
+                    <p class="hint">The last one cannot be removed</p>
+                [% END %]
+            [% ELSIF ( missing_key ) %]
+                <div id="error_message" class="alert alert-info">
+                    <p> Operation cannot proceed, please define an encryption key in your configuration. </p>
+                </div>
+            [% ELSE %]
+                [% PROCESS registration_form %]
+                <input id="enable-2FA" class="btn btn-primary" type="submit" value="Set up an authenticator app" />
+            [% END %]
         </div>
     [% END %]
 [% END %]
@@ -110,12 +209,17 @@
 [% MACRO jsinclude BLOCK %]
     [% INCLUDE 'str/members-menu.inc' %]
     [% Asset.js("js/members-menu.js") | $raw %]
+    [% Asset.js("js/webauthn.js") | $raw %]
     <script nonce="[% Koha.CSPNonce | $raw %]" data-tt-allowed="true">
         var patron_id = "[% patron.borrowernumber | html %]";
     </script>
     <script nonce="[% Koha.CSPNonce | $raw %]">
         $(document).ready(function () {
             let registration_mode = "app";
+
+            $("form[data-confirmation-msg]").on("submit", function () {
+                return confirm(this.dataset.confirmationMsg);
+            });
 
             $("#use-email-2FA").on("click", function (e) {
                 e.preventDefault();
@@ -158,7 +262,7 @@
                         $("#key_id").html(data.key_id);
                         $("#key_secret").html(data.secret32);
                         $("#registration-form").show();
-                        $("#registration-status").hide();
+                        $("#enable-2FA").hide();
                     },
                     error: function (data) {
                         alert(data);

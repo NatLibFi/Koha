@@ -150,9 +150,13 @@ sub authenticate_api_request {
     $c->stash_overrides();
     $c->stash_request_id();
 
+    # Somebody who is about to log in with a passkey is not known yet
+    return 1 if ( $spec->{'x-mojo-to'} // q{} ) eq 'Auth::WebAuthn#authentication';
+
     my $cookie_auth = 0;
 
     my $authorization = $spec->{'x-koha-authorization'};
+    my $method_to_add = _two_factor_method_to_add($spec);
 
     my $authorization_header = $c->req->headers->authorization;
 
@@ -239,7 +243,7 @@ sub authenticate_api_request {
             } else {
                 Koha::Exceptions::Authentication::Required->throw( error => 'Authentication failure.' );
             }
-        } elsif ( _is_two_factor_setup_route($c) ) {
+        } elsif ($method_to_add) {
 
             if ( $status eq 'setup-additional-auth-needed' || $status eq 'ok' ) {
                 $user        = Koha::Patrons->find( $session->param('number') );
@@ -268,11 +272,14 @@ sub authenticate_api_request {
         }
     }
 
-    if ( $user && _is_two_factor_setup_route($c) && $user->auth_method eq 'two-factor' ) {
+    if ( $user && $method_to_add ) {
 
-        # If the user already enabled 2FA they don't need to register again.
-        # The password alone must not be enough to overwrite an existing 2FA secret
-        Koha::Exceptions::Authentication->throw( error => 'Cannot request this route.' );
+        # The password alone must not be enough to add a second factor to an account that already
+        # has one, or to overwrite an existing 2FA secret
+        my $session = $c->stash('koha.session');
+        my $policy  = $user->two_factor_policy( { used_method => $session && $session->param('2FA-method') } );
+        Koha::Exceptions::Authentication->throw( error => 'Cannot request this route.' )
+            unless $policy->can_add($method_to_add);
     }
 
     $auth_source = 'session' if $user && !$auth_source;
@@ -334,22 +341,31 @@ sub authenticate_api_request {
     );
 }
 
-=head3 _is_two_factor_setup_route
+=head3 _two_factor_method_to_add
 
-Returns true if the current request targets one of the two-factor
-registration endpoints (secret generation, email code delivery or verification).
+    my $method = _two_factor_method_to_add($spec);
+
+Returns the second factor that is added by the requested route, or nothing for all other routes. See
+L<Koha::Policy::Patrons::TwoFactorAuth> for the methods.
+
+The kind of a key is only known at the end, L<Koha::REST::V1::Auth::WebAuthn> checks it again.
 
 =cut
 
-sub _is_two_factor_setup_route {
-    my ($c) = @_;
+sub _two_factor_method_to_add {
+    my ($spec) = @_;
 
-    my $path = $c->req->url->to_abs->path;
-    return
-           $path eq '/api/v1/auth/two-factor/registration'
-        || $path eq '/api/v1/auth/two-factor/registration/verification'
-        || $path eq '/api/v1/auth/two-factor/registration/email'
-        || $path eq '/api/v1/auth/two-factor/registration/email/verification';
+    # Not by path, there is more than one way to write the path of a route
+    my %methods = (
+        'TwoFactorAuth#registration'       => 'otp',
+        'TwoFactorAuth#verification'       => 'otp',
+        'TwoFactorAuth#email_registration' => 'otp',
+        'TwoFactorAuth#email_verification' => 'otp',
+        'Auth::WebAuthn#registration'      => 'security_key',
+        'Auth::WebAuthn#verification'      => 'security_key',
+    );
+
+    return $methods{ $spec->{'x-mojo-to'} // q{} };
 }
 
 =head3 validate_query_parameters

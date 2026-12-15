@@ -278,9 +278,10 @@ subtest 'checkauth() tests' => sub {
     };
 
     subtest 'Two-factor authentication' => sub {
-        plan tests => 22;
+        plan tests => 25;
 
-        t::lib::Mocks::mock_preference( 'StaffLoginRestrictLibraryByIP', 0 );
+        t::lib::Mocks::mock_preference( 'StaffLoginRestrictLibraryByIP',           0 );
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
 
         my $patron   = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 1 } } );
         my $password = 'password';
@@ -321,7 +322,7 @@ subtest 'checkauth() tests' => sub {
         $patron->auth_method('password')->store;
         ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
         is( $userid,                                                     $patron->userid, 'Succesful login' );
-        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), undef,           'Second auth not required' );
+        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), 0,               'Second auth not required' );
         logout($cgi);
 
         $patron->auth_method('two-factor')->store;
@@ -335,7 +336,7 @@ subtest 'checkauth() tests' => sub {
         $patron->auth_method('password')->store;
         ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
         is( $userid,                                                     $patron->userid, 'Succesful login' );
-        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), undef,           'Second auth not required' );
+        is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), 0,               'Second auth not required' );
         logout($cgi);
 
         $patron->encode_secret('one_secret');
@@ -409,6 +410,21 @@ subtest 'checkauth() tests' => sub {
         ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'opac' );
         is( $userid, $patron->userid,                                           'Succesful login at the OPAC' );
         is( C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), undef, 'No second auth required at the OPAC' );
+        logout($cgi);
+
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'disabled' );
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'enforced' );
+        ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
+        is( $userid, $patron->userid, 'The password is accepted' );
+        is(
+            C4::Auth::get_session($sessionID)->param('waiting-for-2FA-setup'), 1,
+            'Setup 2FA required, the patron is a superlibrarian'
+        );
+        is(
+            ( C4::Auth::check_cookie_auth( $sessionID, undef ) )[0], 'setup-additional-auth-needed',
+            'The session cannot be used without it'
+        );
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
 
         #
         t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'disabled' );

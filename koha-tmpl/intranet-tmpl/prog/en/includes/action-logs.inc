@@ -176,6 +176,10 @@
         <span>Modify card number</span>
     [% CASE 'RESET 2FA' %]
         <span>Reset 2FA</span>
+    [% CASE 'ADD 2FA KEY' %]
+        <span>Add passkey or security key</span>
+    [% CASE 'REMOVE 2FA KEY' %]
+        <span>Remove passkey or security key</span>
     [% CASE %]
         [% action | html %]
     [% END %]

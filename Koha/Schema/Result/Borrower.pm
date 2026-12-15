@@ -2251,6 +2251,21 @@ __PACKAGE__->has_many(
   { cascade_copy => 0, cascade_delete => 0 },
 );
 
+=head2 webauthn_credentials
+
+Type: has_many
+
+Related object: L<Koha::Schema::Result::WebauthnCredential>
+
+=cut
+
+__PACKAGE__->has_many(
+  "webauthn_credentials",
+  "Koha::Schema::Result::WebauthnCredential",
+  { "foreign.borrowernumber" => "self.borrowernumber" },
+  { cascade_copy => 0, cascade_delete => 0 },
+);
+
 =head2 basketnoes
 
 Type: many_to_many
@@ -2302,8 +2317,8 @@ Composing rels: L</user_permissions> -> permission
 __PACKAGE__->many_to_many("permissions", "user_permissions", "permission");
 
 
-# Created by DBIx::Class::Schema::Loader v0.07053 @ 2026-10-29 15:01:57
-# DO NOT MODIFY THIS OR ANYTHING ABOVE! md5sum:7N7wvGtylZUiYZdL3qnUaw
+# Created by DBIx::Class::Schema::Loader v0.07052 @ 2026-12-08 09:35:28
+# DO NOT MODIFY THIS OR ANYTHING ABOVE! md5sum:g4Qqqp5j+yDtWSy4efP3rQ
 
 __PACKAGE__->belongs_to(
   "library",
