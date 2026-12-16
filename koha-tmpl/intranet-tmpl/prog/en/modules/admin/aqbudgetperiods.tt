@@ -645,7 +645,7 @@
                         }
 
                         var nTrs = $("#closed_report tbody tr");
-                        var iColspan = nTrs[1].getElementsByTagName("td").length;
+                        var iColspan = nTrs[0].getElementsByTagName("td").length;
                         var sLastGroup = "";
                         for (var i = 0; i < nTrs.length; i++) {
                             var iDisplayIndex = oSettings._iDisplayStart + i;
