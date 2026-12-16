@@ -72,6 +72,9 @@
         [% IF type %]
             [% INCLUDE "ill/backends/Standard/shared/forms/${type}.inc" %]
         [% END %]
+        [% FOREACH original_key IN whole.value.other.original_custom_key.split('\0') %]
+            <input type="hidden" name="original_custom_key" value="[% original_key | html %]" />
+        [% END %]
         [% INCLUDE "ill/backends/Standard/shared/custom_fields.inc" %]
         <fieldset class="action">
             <input id="ill-submit" class="btn btn-primary" type="submit" value="Update" />

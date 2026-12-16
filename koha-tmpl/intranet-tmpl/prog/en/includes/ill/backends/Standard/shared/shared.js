@@ -21,7 +21,7 @@ document.addEventListener("DOMContentLoaded", function () {
     });
     $("#standard-fields").on("click", ".delete-new-field", function (event) {
         event.preventDefault();
-        $(event.target).parent().remove();
+        $(this).closest("li").remove();
     });
     $("#type").change(function () {
         $("#create_form, #standard_edit_form")
