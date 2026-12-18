@@ -69,6 +69,20 @@ sub method {
     return $is_external && !$self->backup_eligible ? 'security_key' : 'passkey';
 }
 
+=head3 log_info
+
+    my $info = $credential->log_info;
+
+Returns the Koha row number and the name for the staff action log.
+
+=cut
+
+sub log_info {
+    my ($self) = @_;
+
+    return { webauthn_credential_id => $self->id, nickname => $self->nickname };
+}
+
 =head2 Internal methods
 
 =head3 _transports

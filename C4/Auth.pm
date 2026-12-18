@@ -949,10 +949,10 @@ sub checkauth {
             && ( $otp_token || $webauthn_response ) )
         {
             my $patron = Koha::Patrons->find( { userid => $userid } );
-            my $used_method;
+            my ( $used_method, $key_id );
             if ($webauthn_response) {
                 my $credential = _verify_webauthn_response( $patron, $session, $webauthn_response );
-                $used_method = $credential->method if $credential;
+                ( $used_method, $key_id ) = ( $credential->method, $credential->id ) if $credential;
             } elsif ( $patron->two_factor_policy->accepts_code ) {
                 my $auth = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
                 $used_method = 'otp'
@@ -968,6 +968,7 @@ sub checkauth {
                 $verified_second_factor = 1;
                 $auth_state             = 'completed';
                 $session->param( '2FA-method',            $used_method );
+                $session->param( '2FA-key-id',            $key_id );
                 $session->param( 'waiting-for-2FA',       0 );
                 $session->param( 'waiting-for-2FA-setup', 0 );
 
@@ -1593,8 +1594,9 @@ sub checkauth {
     if ( $auth_state eq 'setup-additional-auth-needed' ) {
         my $patron = Koha::Patrons->find( { userid => $userid } );
         $template->param(
-            TwoFA_setup          => 1,
-            notice_email_address => $patron->notice_email_address,
+            TwoFA_setup                 => 1,
+            notice_email_address        => $patron->notice_email_address,
+            webauthn_unavailable_reason => Koha::Auth::WebAuthn->unavailable_reason,
         );
     }
 

@@ -69,7 +69,7 @@ subtest 'new() tests' => sub {
         $nonlocal,             'https://user@staff.example.org',
     );
 
-    plan tests => @supported + @unsupported;
+    plan tests => @supported + @unsupported + 2;
 
     my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
     foreach my $test (@supported) {
@@ -85,7 +85,11 @@ subtest 'new() tests' => sub {
             'Browsers do not support ' . ( $base_url // 'undef' );
     }
 
+    is( Koha::Auth::WebAuthn->unavailable_reason, 'base_url', 'The reason can be explained to the user' );
+
     t::lib::Mocks::mock_preference( 'staffClientBaseURL', 'https://staff.example.org' );
+    is( Koha::Auth::WebAuthn->unavailable_reason, undef, 'No reason, everything is fine' );
+
     $schema->storage->txn_rollback;
 };
 

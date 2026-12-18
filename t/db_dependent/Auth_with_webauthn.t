@@ -91,7 +91,7 @@ sub build_staff_member {
 
 subtest 'Password and security key' => sub {
 
-    plan tests => 11;
+    plan tests => 13;
 
     $schema->storage->txn_begin;
 
@@ -117,10 +117,15 @@ subtest 'Password and security key' => sub {
         C4::Auth::get_session( $page->{sessionID} )->param('2FA-method'), 'security_key',
         'The session knows what was used'
     );
+    is(
+        C4::Auth::get_session( $page->{sessionID} )->param('2FA-key-id'), $credential->id,
+        'The profile can identify the key used after the password'
+    );
     ok( $credential->discard_changes->last_used_date, 'The key has been used' );
 
     $page = enter_password($patron);
-    is( $page->{TwoFA_prompt}, 1, 'The next login needs the key again' );
+    is( $page->{TwoFA_prompt},                                            1,     'The next login needs the key again' );
+    is( C4::Auth::get_session( $page->{sessionID} )->param('2FA-key-id'), undef, 'No key yet in this login' );
 
     t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'disabled' );
     is( enter_password($patron)->{logged_in_as}, $patron->userid, 'Two-factor authentication is disabled' );
@@ -191,7 +196,7 @@ subtest 'Responses that are not valid' => sub {
 
 subtest 'Code and security key' => sub {
 
-    plan tests => 7;
+    plan tests => 8;
 
     $schema->storage->txn_begin;
 
@@ -208,6 +213,7 @@ subtest 'Code and security key' => sub {
     is( request( $page->{sessionID}, otp_token => $code )->{logged_in_as}, $patron->userid, 'Login with the code' );
     is( C4::Auth::get_session( $page->{sessionID} )->param('2FA-method'),  'otp', 'The session knows what was used' );
 
+    is( C4::Auth::get_session( $page->{sessionID} )->param('2FA-key-id'), undef, 'No key was used with a code' );
     $page = enter_password($patron);
     is(
         use_key( $page, $authenticator->get( $page->{webauthn_options} ) )->{logged_in_as}, $patron->userid,

@@ -145,7 +145,7 @@ sub _add_credential {
 
             $credential->store;
             $patron->auth_method('two-factor')->store;
-            logaction( 'MEMBERS', 'ADD 2FA KEY', $patron->id, $credential->nickname )
+            logaction( 'MEMBERS', 'ADD 2FA KEY', $patron->id, $credential->log_info )
                 if C4::Context->preference('BorrowersLog');
 
             return $patron;
