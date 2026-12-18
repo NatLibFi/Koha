@@ -967,6 +967,7 @@ sub checkauth {
                 $session->clear( ['2FA-email-code'] );
                 $verified_second_factor = 1;
                 $auth_state             = 'completed';
+                $session->param( '2FA-method',            $used_method );
                 $session->param( 'waiting-for-2FA',       0 );
                 $session->param( 'waiting-for-2FA-setup', 0 );
 

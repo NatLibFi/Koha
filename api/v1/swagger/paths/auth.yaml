@@ -216,6 +216,159 @@
     x-koha-authorization:
       permissions:
         catalogue: "1"
+/auth/webauthn/registration:
+  post:
+    x-mojo-to: Auth::WebAuthn#registration
+    operationId: registerWebauthnCredential
+    tags:
+      - 2fa
+    summary: Start to add a passkey or security key
+    description: |
+      Returns the options for `navigator.credentials.create()`, in the JSON format of https://www.w3.org/TR/webauthn-3/.
+      The key is for the logged in user, who must have logged in during the last 15 minutes.
+    produces:
+      - application/json
+    responses:
+      "200":
+        description: Options for the browser
+        schema:
+          type: object
+          properties:
+            rp:
+              type: object
+            user:
+              type: object
+            challenge:
+              type: string
+            pubKeyCredParams:
+              type: array
+              items:
+                type: object
+            excludeCredentials:
+              type: array
+              items:
+                type: object
+            authenticatorSelection:
+              type: object
+            attestation:
+              type: string
+          additionalProperties: false
+      "400":
+        description: Bad request
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "401":
+        description: |
+          Authentication required. Possible `error_code` attribute values:
+
+          * `login_required`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "403":
+        description: |
+          Access forbidden. Possible `error_code` attribute values:
+
+          * `unavailable`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "500":
+        description: |
+          Internal server error. Possible `error_code` attribute values:
+
+          * `internal_server_error`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+    x-koha-authorization:
+      permissions:
+        catalogue: "1"
+/auth/webauthn/registration/verification:
+  post:
+    x-mojo-to: Auth::WebAuthn#verification
+    operationId: verifyWebauthnCredential
+    tags:
+      - 2fa
+    summary: Add a passkey or security key
+    parameters:
+      - name: body
+        in: body
+        description: What `navigator.credentials.create()` has returned, and a name for the key
+        required: true
+        schema:
+          type: object
+          properties:
+            credential:
+              type: object
+              properties:
+                id:
+                  type: string
+                response:
+                  type: object
+                  properties:
+                    clientDataJSON:
+                      type: string
+                    authenticatorData:
+                      type: string
+                    transports:
+                      type: array
+                      items:
+                        type: string
+                  required:
+                    - clientDataJSON
+                    - authenticatorData
+              required:
+                - response
+            nickname:
+              type:
+                - string
+                - "null"
+              maxLength: 255
+          required:
+            - credential
+          additionalProperties: false
+    produces:
+      - application/json
+    responses:
+      "204":
+        description: The key has been added
+      "400":
+        description: |
+          Bad request. Possible `error_code` attribute values:
+
+          * `verification_failed`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "401":
+        description: |
+          Authentication required. Possible `error_code` attribute values:
+
+          * `login_required`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "403":
+        description: |
+          Access forbidden. Possible `error_code` attribute values:
+
+          * `not_allowed`
+          * `unavailable`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "409":
+        description: |
+          Conflict. Possible `error_code` attribute values:
+
+          * `already_added`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "500":
+        description: |
+          Internal server error. Possible `error_code` attribute values:
+
+          * `internal_server_error`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+    x-koha-authorization:
+      permissions:
+        catalogue: "1"
 /auth/providers:
   get:
     x-mojo-to: Auth::Providers#list
