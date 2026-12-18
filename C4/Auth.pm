@@ -33,6 +33,8 @@ use Carp qw( croak );
 use Digest::MD5 qw( md5_base64 );
 use CGI::Session;
 use CGI::Session::ErrorHandler;
+use JSON      qw( decode_json );
+use Try::Tiny qw( catch try );
 use URI;
 use URI::QueryParam;
 use List::MoreUtils qw( uniq );
@@ -47,6 +49,7 @@ use Koha::Logger;
 use Koha::Caches;
 use Koha::AuthUtils qw( get_script_name hash_password );
 use Koha::Auth::TwoFactorAuth;
+use Koha::Auth::WebAuthn;
 use Koha::Checkouts;
 use Koha::DateUtils qw( dt_from_string );
 use Koha::Library::Groups;
@@ -889,7 +892,8 @@ sub checkauth {
 
     my $session;
     my $invalid_otp_token;
-    my $verified_otp;
+    my $invalid_webauthn_response;
+    my $verified_second_factor;
     my $require_2FA = $type ne "opac"    # Only available for the staff interface
         && Koha::Policy::Patrons::TwoFactorAuth->is_enabled;
 
@@ -937,21 +941,32 @@ sub checkauth {
             :                                       'failed';
 
         # We are at the second screen if the waiting-for-2FA is set in session
-        # and otp_token param has been passed
+        # and otp_token or webauthn_response param has been passed
+        my $otp_token         = $query->param('otp_token');
+        my $webauthn_response = $query->param('webauthn_response');
         if (   $require_2FA
             && $auth_state eq 'additional-auth-needed'
-            && ( my $otp_token = $query->param('otp_token') ) )
+            && ( $otp_token || $webauthn_response ) )
         {
             my $patron = Koha::Patrons->find( { userid => $userid } );
-            my $auth   = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
-            $verified_otp = $auth->verify($otp_token)
-                || Koha::Auth::TwoFactorAuth->verify_email_code( $session, $patron, 'login', $otp_token );
-            $auth->clear;
-            if ($verified_otp) {
+            my $used_method;
+            if ($webauthn_response) {
+                my $credential = _verify_webauthn_response( $patron, $session, $webauthn_response );
+                $used_method = $credential->method if $credential;
+            } elsif ( $patron->two_factor_policy->accepts_code ) {
+                my $auth = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
+                $used_method = 'otp'
+                    if $auth->verify($otp_token)
+                    || Koha::Auth::TwoFactorAuth->verify_email_code( $session, $patron, 'login', $otp_token );
+                $auth->clear;
+            }
 
-                # The token is correct, the user is fully logged in!
+            if ($used_method) {
+
+                # The second factor is correct, the user is fully logged in!
                 $session->clear( ['2FA-email-code'] );
-                $auth_state = 'completed';
+                $verified_second_factor = 1;
+                $auth_state             = 'completed';
                 $session->param( 'waiting-for-2FA',       0 );
                 $session->param( 'waiting-for-2FA-setup', 0 );
 
@@ -959,6 +974,12 @@ sub checkauth {
                 # $query->param('koha_login_context') && ( $q_userid ne $userid )
                 # few lines later
                 $q_userid = $userid;
+            } elsif ($webauthn_response) {
+
+                # A signature cannot be guessed, there is no need to count the attempts
+                logaction( 'AUTH', 'FAILURE', $patron->id, "Invalid passkey or security key for $userid", $type )
+                    if C4::Context->preference('AuthFailureLog');
+                $invalid_webauthn_response = 1;
             } else {
                 logaction( 'AUTH', 'FAILURE', $patron->id, "Invalid two-factor code for $userid", $type )
                     if C4::Context->preference('AuthFailureLog');
@@ -1438,17 +1459,19 @@ sub checkauth {
             Koha::Exceptions::Token::WrongCSRFToken->throw;
         }
 
-        # Reload the page without resubmitting the code. An interrupted write still needs its POST.
-        if (   $verified_otp
-            && $auth_state eq 'completed'
+        # Do not submit a code or a key response again on reload.
+        # An interrupted operation still needs its original POST.
+        if (   $verified_second_factor
             && $request_method eq 'POST'
+            && $auth_state eq 'completed'
             && ( $op // q{} ) !~ m{^cud-}
             && !$params->{do_not_print} )
         {
             my $uri = URI->new( get_script_name() );
-            $uri->query( $query->query_string =~ tr/;/&/r );
+            $uri->query( $query->query_string =~ tr/;/&/r );    # Scripts in the browser do not know the semicolon
             $uri->query_param_delete($_)
-                foreach qw( login_userid login_password login_op koha_login_context csrf_token otp_token ),
+                foreach qw( login_userid login_password login_op koha_login_context csrf_token ),
+                qw( otp_token webauthn_response ),
                 qw( branch desk_id register_id );
             print $query->redirect( -uri => $uri->as_string, -cookie => $cookie, -status => '303 See other' );
             safe_exit;
@@ -1489,7 +1512,7 @@ sub checkauth {
 
     # get the inputs from the incoming query
     my @inputs          = ();
-    my @inputs_to_clean = qw( login_userid login_password ticket logout.x otp_token );
+    my @inputs_to_clean = qw( login_userid login_password ticket logout.x otp_token webauthn_response );
     foreach my $name ( param $query ) {
         next if grep { $name eq $_ } @inputs_to_clean;
         my @value = $query->multi_param($name);
@@ -1549,12 +1572,21 @@ sub checkauth {
     $template->param( OpacPublic  => C4::Context->preference("OpacPublic") );
     $template->param( loginprompt => 1 ) unless $info{'nopermission'};
     if ( $auth_state eq 'additional-auth-needed' ) {
-        my $patron = Koha::Patrons->find( { userid => $userid } );
+        my $patron      = Koha::Patrons->find( { userid => $userid } );
+        my $policy      = $patron->two_factor_policy;
+        my $credentials = $policy->accepted_credentials;
         $template->param(
-            TwoFA_prompt         => 1,
-            invalid_otp_token    => $invalid_otp_token,
-            notice_email_address => $patron->notice_email_address,    # We could also pass logged_in_user if necessary
+            TwoFA_prompt              => 1,
+            accepts_code              => $policy->accepts_code,
+            invalid_otp_token         => $invalid_otp_token,
+            invalid_webauthn_response => $invalid_webauthn_response,
+            notice_email_address      => $patron->notice_email_address, # We could also pass logged_in_user if necessary
         );
+        $template->param(
+            webauthn_options => Koha::Auth::WebAuthn->new->second_factor_options(
+                { credentials => $credentials, session_id => $session->id }
+            )
+        ) if $credentials->count;
     }
 
     if ( $auth_state eq 'setup-additional-auth-needed' ) {
@@ -1635,6 +1667,32 @@ sub checkauth {
 
     C4::Output::output_html_with_http_headers( $query, $cookie, $template->output );
     safe_exit;
+}
+
+=head2 _verify_webauthn_response
+
+  my $credential = _verify_webauthn_response( $patron, $session, $webauthn_response );
+
+Returns the passkey or security key that the patron has used for the second step of this login,
+or nothing if the response of the browser is not valid. Only the log tells why.
+
+=cut
+
+sub _verify_webauthn_response {
+    my ( $patron, $session, $webauthn_response ) = @_;
+
+    return try {
+        Koha::Auth::WebAuthn->new->verify_second_factor(
+            {
+                credentials => $patron->two_factor_policy->accepted_credentials,
+                session_id  => $session->id,
+                response    => decode_json($webauthn_response),
+            }
+        );
+    } catch {
+        Koha::Logger->get->warn( sprintf 'Passkey or security key of patron %s refused: %s', $patron->id, $_ );
+        return;
+    };
 }
 
 =head2 check_api_auth
