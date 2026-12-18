@@ -22,6 +22,7 @@ use Modern::Perl;
 use List::Util qw( any first );
 
 use C4::Context;
+use Koha::Auth::WebAuthn;
 
 # How long after the login users can change how they log in, in seconds
 use constant MAX_SESSION_AGE => 15 * 60;
@@ -89,6 +90,24 @@ sub is_enabled {
         || C4::Context->preference('TwoFactorAuthenticationAsSuperlibrarian') ne 'inherit';
 }
 
+=head3 is_passkey_login_available
+
+    if ( Koha::Policy::Patrons::TwoFactorAuth->is_passkey_login_available ) { ... }
+
+Returns true if a passkey or security key can be used instead of the username and password.
+L</can_replace_password> tells if this is allowed for a certain patron.
+
+=cut
+
+sub is_passkey_login_available {
+    my ($class) = @_;
+
+    return
+           C4::Context->preference('TwoFactorAuthenticationPasswordless')
+        && $class->is_enabled
+        && !Koha::Auth::WebAuthn->unavailable_reason ? 1 : 0;
+}
+
 =head3 is_recent_login
 
     if ( Koha::Policy::Patrons::TwoFactorAuth->is_recent_login($session) ) { ... }
@@ -138,6 +157,25 @@ sub is_met_by {
     my ( $self, $method ) = @_;
 
     return ( $STRENGTH{$method} // 0 ) >= ( $MINIMUM_STRENGTH{ $self->requirement } // 1 ) ? 1 : 0;
+}
+
+=head3 can_replace_password
+
+    if ( $policy->can_replace_password($method) ) { ... }
+
+Returns true if the patron can log in with this method alone. It has to meet the requirement, there is
+no second step that could ask for more.
+
+=cut
+
+sub can_replace_password {
+    my ( $self, $method ) = @_;
+
+    return
+           $self->is_passkey_login_available
+        && $method ne 'otp'
+        && $self->requirement ne 'disabled'
+        && $self->is_met_by($method) ? 1 : 0;
 }
 
 =head3 next_step

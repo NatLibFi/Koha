@@ -80,6 +80,12 @@
             <input type="text" id="webauthn_nickname" [% IF TwoFA_setup %]class="focus"[% END %] maxlength="255" aria-describedby="webauthn_name_hint" />
         </p>
         <p class="hint" id="webauthn_name_hint">Choose a name you will recognize, for example "Blue security key". Only Koha shows this name. You can change it later.</p>
+        [% IF policy.is_passkey_login_available %]
+            <p>
+                <label for="webauthn_passwordless"><input type="checkbox" id="webauthn_passwordless" checked="checked" /> Log in without a password</label>
+            </p>
+            <p class="hint">To log in without a password, your key must support a PIN, fingerprint or face recognition. If it does not, or if others can unlock this device, clear the checkbox to use the key after your Koha password.</p>
+        [% END %]
         <fieldset class="action">
             <button type="submit" id="add_webauthn" class="btn btn-primary" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]" data-next-page="[% next_page | html %]" data-message="[% message | html %]"
                 ><i class="fa fa-key" aria-hidden="true"></i> [% IF security_key_only %]<span>Add a security key</span>[% ELSE %]<span>Add a passkey or security key</span>[% END %]</button

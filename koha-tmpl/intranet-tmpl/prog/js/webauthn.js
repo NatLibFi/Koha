@@ -166,14 +166,29 @@
             )
         );
 
+        on_click("log_in_with_passkey", async button =>
+            log_in(
+                button,
+                await post("/api/v1/auth/webauthn/authentication"),
+                "login_passkey"
+            )
+        );
+
         const name = document.getElementById("webauthn_nickname");
+        const without_password = document.getElementById(
+            "webauthn_passwordless"
+        );
         async function add_key(button) {
             const url = "/api/v1/auth/webauthn/registration";
+            const passwordless = without_password?.checked;
             const nickname = name.value.trim();
-            const credential = await create_credential(await post(url));
+            const credential = await create_credential(
+                await post(url, { passwordless })
+            );
             try {
                 await post(`${url}/verification`, {
                     credential,
+                    passwordless,
                     nickname,
                 });
             } catch (error) {
@@ -188,6 +203,6 @@
             if (button.dataset.message) alert(button.dataset.message);
             location.assign(button.dataset.nextPage);
         }
-        on_click("add_webauthn", add_key, [name]);
+        on_click("add_webauthn", add_key, [name, without_password]);
     });
 })();

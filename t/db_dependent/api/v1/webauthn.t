@@ -17,10 +17,11 @@
 
 use Modern::Perl;
 
+use Mojo::JSON;
 use Test::Exception;
 use Test::MockModule;
 use Test::Mojo;
-use Test::More tests => 10;
+use Test::More tests => 12;
 
 use Test::NoWarnings;
 
@@ -35,6 +36,7 @@ use Koha::Database;
 use Koha::Policy::Patrons::TwoFactorAuth;
 use Koha::Notice::Messages;
 use Koha::REST::V1::Auth::WebAuthn;
+use Koha::WebauthnChallenges;
 use Koha::WebauthnCredentials;
 
 my $http_staff = t::lib::Mocks::Authenticator->http_origin('staff.example.org');
@@ -53,6 +55,7 @@ my $logger = t::lib::Mocks::Logger->new;          # after Mojolicious has got it
 
 my $OPTIONS      = '/api/v1/auth/webauthn/registration';
 my $VERIFICATION = '/api/v1/auth/webauthn/registration/verification';
+my $LOGIN        = '/api/v1/auth/webauthn/authentication';
 
 sub build_staff_member {
     my ($values) = @_;
@@ -258,19 +261,22 @@ subtest 'The login must be recent' => sub {
     my $patron = build_staff_member( {} );
     my $age    = Koha::Policy::Patrons::TwoFactorAuth::MAX_SESSION_AGE;
 
-    foreach my $url ( $OPTIONS, $VERIFICATION ) {
+    my %bodies = (
+        $OPTIONS      => {},
+        $VERIFICATION => { credential => { response => { clientDataJSON => 'x', authenticatorData => 'x' } } },
+    );
+    foreach my $url ( sort keys %bodies ) {
         my $session_id = log_in($patron);
         my $session    = C4::Auth::get_session($session_id);
         $session->{_DATA}->{_SESSION_CTIME} = time - $age - 1;
         $session->param( 'lasttime', time );
         $session->flush;
-        my $body = { credential => { response => { clientDataJSON => 'x', authenticatorData => 'x' } } };
-        post( $session_id, $url, $body )->status_is(401)->json_is( '/error_code' => 'login_required' );
+        post( $session_id, $url, $bodies{$url} )->status_is(401)->json_is( '/error_code' => 'login_required' );
     }
 
     my $password = 'AbcdEFG123';
     $patron->set_password( { password => $password, skip_validation => 1 } );
-    $t->post_ok( '//' . $patron->userid . ":$password\@$OPTIONS" )->status_is(401);
+    $t->post_ok( '//' . $patron->userid . ":$password\@$OPTIONS" => json => {} )->status_is(401);
 
     $schema->storage->txn_rollback;
 };
@@ -319,6 +325,81 @@ subtest 'Keys are not available' => sub {
 
     t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'disabled' );
     post( $session_id, $OPTIONS )->status_is(401);
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'A key for the login without a password' => sub {
+
+    plan tests => 29;
+
+    $schema->storage->txn_begin;
+
+    # Library setting when opening the browser, setting on return, staff choice
+    foreach my $case ( [ 1, 1, 0 ], [ 1, 1, 1 ], [ 0, 0, 1 ], [ 1, 0, 1 ] ) {
+        my ( $start, $finish, $requested ) = @$case;
+        my $patron        = build_staff_member( {} );
+        my $session_id    = log_in($patron);
+        my $authenticator = t::lib::Mocks::Authenticator->new;
+        my %body          = ( passwordless => $requested ? Mojo::JSON->true : Mojo::JSON->false );
+
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless', $start );
+        my $options = post( $session_id, $OPTIONS, \%body )->status_is(200)->json_is(
+            '/authenticatorSelection/userVerification' => $start && $requested ? 'required' : 'discouraged',
+            'Only offer login without a password if the library allows it'
+        )->tx->res->json;
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless', $finish );
+        post( $session_id, $VERIFICATION, { credential => $authenticator->create($options), %body } )->status_is(204);
+        is(
+            $patron->webauthn_credentials->next->passwordless, $requested && $finish,
+            "Passwordless requested: $requested, setting: $start to $finish"
+        );
+    }
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless', 1 );
+    my $patron = build_staff_member( {} );
+    add_key( log_in($patron), t::lib::Mocks::Authenticator->new )->status_is(204);
+    is( $patron->webauthn_credentials->next->passwordless, 0, 'Only if the request tells it' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'Login without a password' => sub {
+
+    plan tests => 21;
+
+    $schema->storage->txn_begin;
+
+    my $patron = build_staff_member( { auth_method => 'two-factor' } );
+    t::lib::Mocks::Authenticator->new->register($patron);
+
+    my $session_id = 'a' x 32;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless', 0 );
+    post( $session_id, $LOGIN )->status_is(403)->json_is( '/error_code' => 'unavailable' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationPasswordless', 1 );
+    foreach my $id ( $session_id, log_in($patron) ) {
+        my $options = post( $id, $LOGIN )->status_is(200)->tx->res->json;
+        ok( Koha::WebauthnChallenges->redeem( delete $options->{challenge}, $id ), 'Only for this session' );
+        is_deeply(
+            $options,
+            { rpId => 'staff.example.org', allowCredentials => [], userVerification => 'required' },
+            'Nothing about a user'
+        );
+    }
+
+    post( undef,                    $LOGIN )->status_is(403);
+    post( 'not a session',          $LOGIN )->status_is(403);
+    post( "$session_id$session_id", $LOGIN )->status_is(403);
+
+    t::lib::Mocks::mock_preference( 'staffClientBaseURL', $http_staff );
+    post( $session_id, $LOGIN )->status_is(403);
+    t::lib::Mocks::mock_preference( 'staffClientBaseURL', 'https://staff.example.org' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'disabled' );
+    post( $session_id, $LOGIN )->status_is(403);
     t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
 
     $schema->storage->txn_rollback;

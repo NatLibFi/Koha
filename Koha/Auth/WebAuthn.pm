@@ -33,6 +33,7 @@ use Koha::WebauthnCredential;
 
 # Flags of the authenticator data, https://www.w3.org/TR/webauthn-3/#authdata-flags
 use constant {
+    USER_VERIFIED   => 0x04,
     BACKUP_ELIGIBLE => 0x08,
     BACKED_UP       => 0x10,
     HAS_EXTENSIONS  => 0x80,
@@ -60,6 +61,17 @@ Koha::Auth::WebAuthn - Passkeys and security keys for the staff interface
     my $options    = $webauthn->second_factor_options( { credentials => $credentials, session_id => $session->id } );
     my $credential = $webauthn->verify_second_factor(
         { credentials => $credentials, session_id => $session->id, response => $response } );
+
+    # Ask for any credential instead of a username and password
+    my $options    = $webauthn->login_options( { session_id => $session->id } );
+    my $credential = $webauthn->verify_login(
+        {
+            credentials => Koha::WebauthnCredentials->new->filter_by_usable,
+            session_id  => $session->id,
+            response    => $response,
+        }
+    );
+    my $patron_id = $credential->borrowernumber;
 
 =head1 DESCRIPTION
 
@@ -133,10 +145,11 @@ sub rp_id {
 =head3 registration_options
 
     my $options = $webauthn->registration_options(
-        { patron => $patron, session_id => $session_id, [ security_key_only => 1 ] } );
+        { patron => $patron, session_id => $session_id, [ security_key_only => 1, passwordless => 1 ] } );
 
-Returns the options to add a credential to the account of the patron. It will be used after the password,
-so it is enough to touch a security key. The browser suggests one if I<security_key_only> is set.
+Returns the options to add a credential to the account of the patron. If it will be used after the password,
+it is enough to touch a security key. With I<passwordless> the authenticator has to check and to remember who
+the user is, see L</verify_login>. The browser suggests a security key if I<security_key_only> is set.
 
 =cut
 
@@ -144,6 +157,7 @@ sub registration_options {
     my ( $self, $params ) = @_;
     my $patron            = $params->{patron};
     my $security_key_only = $params->{security_key_only};
+    my $knows_the_user    = $params->{passwordless} ? 'required' : 'discouraged';
 
     return {
         rp   => { id => $self->{rp_id}, name => $self->{rp_id} },
@@ -156,8 +170,8 @@ sub registration_options {
         pubKeyCredParams       => [ map { +{ type => 'public-key', alg => $_ } } -7, -257 ],           # ES256, RS256
         excludeCredentials     => [ map { $_->descriptor } $patron->webauthn_credentials->as_list ],
         authenticatorSelection => {
-            residentKey      => 'discouraged',
-            userVerification => 'discouraged',
+            residentKey      => $knows_the_user,
+            userVerification => $knows_the_user,
             ( $security_key_only ? ( authenticatorAttachment => 'cross-platform' ) : () ),
         },
         ( $security_key_only ? ( hints => ['security-key'] ) : () ),
@@ -168,9 +182,11 @@ sub registration_options {
 =head3 verify_registration
 
     my $credential = $webauthn->verify_registration(
-        { patron => $patron, session_id => $session_id, response => $response } );
+        { patron => $patron, session_id => $session_id, response => $response, [ passwordless => 1 ] } );
 
-Returns a new I<Koha::WebauthnCredential> of the patron, it is not stored yet.
+Returns a new I<Koha::WebauthnCredential> of the patron, it is not stored yet. With I<passwordless> it can be
+used to log in without a password if the authenticator has checked the user. Otherwise somebody who finds a
+security key without a PIN could set one and use it.
 Throws I<Koha::Exceptions::WebAuthn::VerificationFailed>.
 
 =cut
@@ -208,6 +224,7 @@ sub verify_registration {
         Koha::WebauthnCredential->new(
             {
                 borrowernumber  => $params->{patron}->borrowernumber,
+                passwordless    => $params->{passwordless} && $flags & USER_VERIFIED ? 1 : 0,
                 credential_id   => $credential_id,
                 public_key      => $public_key,
                 rp_id           => $self->{rp_id},
@@ -260,6 +277,63 @@ Throws I<Koha::Exceptions::WebAuthn::VerificationFailed>.
 sub verify_second_factor {
     my ( $self, $params ) = @_;
 
+    return $self->_verify_assertion($params);
+}
+
+=head3 login_options
+
+    my $options = $webauthn->login_options( { session_id => $session_id } );
+
+Returns the options to log in without a username and password. The browser finds out which credentials
+there are. The authenticator has to check who uses it, with a PIN, a fingerprint or a face.
+
+=cut
+
+sub login_options {
+    my ( $self, $params ) = @_;
+
+    return {
+        rpId             => $self->{rp_id},
+        challenge        => Koha::WebauthnChallenges->issue( $params->{session_id} ),
+        allowCredentials => [],
+        userVerification => 'required',
+    };
+}
+
+=head3 verify_login
+
+    my $credential = $webauthn->verify_login(
+        { credentials => $credentials, session_id => $session_id, response => $response } );
+
+Returns the one of the credentials that has been used, its owner is the user. Only those that were added
+for a login without a password are accepted.
+Throws I<Koha::Exceptions::WebAuthn::VerificationFailed>.
+
+=cut
+
+sub verify_login {
+    my ( $self, $params ) = @_;
+
+    return $self->_verify_assertion(
+        {
+            %{$params},
+            credentials  => $params->{credentials}->search( { passwordless => 1 } ),
+            passwordless => 1,
+        }
+    );
+}
+
+=head2 Internal methods
+
+=head3 _verify_assertion
+
+Verifies what I<navigator.credentials.get> has returned.
+
+=cut
+
+sub _verify_assertion {
+    my ( $self, $params ) = @_;
+
     return try {
         my $response           = $params->{response}->{response};
         my $challenge          = _redeem_challenge( $response, $params->{session_id} );
@@ -276,6 +350,8 @@ sub verify_second_factor {
 
         # Security keys do not always tell who the user is, some versions of Safari return an empty string then
         my $user_handle = $response->{userHandle} // q{};
+        die "The authenticator has not checked or not told who the user is\n"
+            if $params->{passwordless} && !( $flags & USER_VERIFIED && length $user_handle );
         die "The credential belongs to another user\n"
             if length $user_handle && $user_handle ne encode_base64url( $credential->borrowernumber );
         die "The backup eligibility has changed\n"
@@ -297,8 +373,6 @@ sub verify_second_factor {
         Koha::Exceptions::WebAuthn::VerificationFailed->throw( error => join( q{ }, split ) );
     };
 }
-
-=head2 Internal methods
 
 =head3 _decode
 

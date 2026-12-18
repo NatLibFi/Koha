@@ -195,6 +195,12 @@
                                         [% IF credential.method == 'security_key' %]<span>Security key</span>[% ELSE %]<span>Passkey</span>[% END %]
                                         [% IF !usable_keys.$key_id %]
                                             <div class="hint">This key cannot be used at the current staff interface address.</div>
+                                        [% ELSIF policy.is_passkey_login_available && policy.is_met_by(credential.method) %]
+                                            [% IF credential.passwordless %]
+                                                <div class="hint">Without a password</div>
+                                            [% ELSE %]
+                                                <div class="hint">Only after the password</div>
+                                            [% END %]
                                         [% END %]
                                     </td>
                                     <td>[% credential.created_date | $KohaDates with_hours => 1 %]</td>
