@@ -514,6 +514,7 @@ sub _gen_type {
         text       => \&_gen_text,
         mediumtext => \&_gen_text,
         longtext   => \&_gen_text,
+        varbinary  => \&_gen_text,
 
         set  => \&_gen_set_enum,
         enum => \&_gen_set_enum,
@@ -846,6 +847,36 @@ C<$args> is a hashref with the following optional keys:
 =head2 alt_rand
 
 Missing POD for alt_rand.
+
+=head1 INTERNALS
+
+=head2 _formatSource, _buildColumnValues, _buildColumnValue, _storeColumnValues
+
+Get the source name, assemble a row one column at a time and store it.
+Column values supplied by the caller take precedence over generated values.
+
+=head2 _getForeignKeys, _should_be_fk, _create_links
+
+Find foreign keys in the schema, account for missing constraints and
+reuse or create the records needed by the row.
+
+=head2 _gen_type, _gen_default_values
+
+Map database types to generators and supply defaults for specific columns.
+VARBINARY uses the text generator so identifiers can vary within their byte
+limit, including when a unique index covers the column.
+
+=head2 _gen_text, _gen_blob, _gen_set_enum
+
+Generate an ASCII string, a placeholder byte or the first permitted value.
+
+=head2 _gen_bool, _gen_int, _gen_real
+
+Generate numeric values using the column type and size.
+
+=head2 _gen_date, _gen_datetime, _gen_time
+
+Format the current date or time with the database driver.
 
 =head1 AUTHOR
 
