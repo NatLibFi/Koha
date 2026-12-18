@@ -17,9 +17,10 @@
 
 use Modern::Perl;
 
-use JSON qw( encode_json );
+use JSON qw( encode_json decode_json );
+use Mojo::DOM;
 use Test::MockObject;
-use Test::More tests => 5;
+use Test::More tests => 8;
 
 use Test::NoWarnings;
 
@@ -32,6 +33,7 @@ use C4::Auth;
 use Koha::ActionLogs;
 use Koha::Auth::TwoFactorAuth;
 use Koha::Database;
+use Koha::WebauthnChallenges;
 
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
@@ -48,21 +50,25 @@ t::lib::Mocks::mock_config( 'encryption_key', '1234tH1s=t&st' );
 
 my $PASSWORD = 'correct horse battery staple 1A';
 
-# Sends a form to the staff interface. Returns the variables of the login page, or only
-# the user ID if the login is complete.
+# Sends a form to the staff interface. Return the login page variables or, with render,
+# its DOM. A completed login returns the user ID and the session.
 sub request {
     my ( $session_id, %form ) = @_;
+    my $interface = delete $form{interface}      // 'intranet';
+    my $method    = delete $form{request_method} // 'POST';
+    my $render    = delete $form{render};
 
     my $query = Test::MockObject->new;
     $query->mock( 'param',          sub { defined $_[1] ? $form{ $_[1] } : keys %form } );
     $query->mock( 'multi_param',    sub { $form{ $_[1] } } );
     $query->mock( 'cookie',         sub { $session_id } );
-    $query->mock( 'request_method', sub { 'POST' } );
+    $query->mock( 'request_method', sub { $method } );
 
-    my ( $userid, undef, undef, undef, $template ) =
-        C4::Auth::checkauth( $query, 0, { catalogue => 1 }, 'intranet', undef, undef, { do_not_print => 1 } );
+    my ( $userid, undef, $new_session_id, undef, $template ) =
+        C4::Auth::checkauth( $query, 0, { catalogue => 1 }, $interface, undef, undef, { do_not_print => 1 } );
 
-    return $template ? $template->{VARS} : { logged_in_as => $userid };
+    return Mojo::DOM->new( $template->output ) if $render;
+    return $template ? $template->{VARS} : { logged_in_as => $userid, sessionID => $new_session_id };
 }
 
 # The first step of a login. Returns the variables of the page for the second step.
@@ -86,6 +92,12 @@ sub build_staff_member {
     my $patron = $builder->build_object(
         { class => 'Koha::Patrons', value => { flags => 4, auth_method => 'two-factor', secret => undef } } );
     $patron->set_password( { password => $PASSWORD, skip_validation => 1 } );
+    return $patron;
+}
+
+sub build_staff_member_with_code {
+    my $patron = build_staff_member();
+    $patron->encode_secret('nv4v65dpobpxgzldojsxiii')->store;
     return $patron;
 }
 
@@ -194,26 +206,83 @@ subtest 'Responses that are not valid' => sub {
     $schema->storage->txn_rollback;
 };
 
+subtest 'Messages and next steps on the login page' => sub {
+    plan tests => 12;
+    $schema->storage->txn_begin;
+    my $patron = build_staff_member();
+    my $key    = t::lib::Mocks::Authenticator->new;
+    $key->register($patron);
+
+    my $page = enter_password($patron);
+    my $opts = $page->{webauthn_options};
+    Koha::WebauthnChallenges->find( { challenge => $opts->{challenge} } )->expires( time - 1 )->store;
+    my $dom = request(
+        $page->{sessionID}, webauthn_response => encode_json( $key->get($opts) ),
+        koha_login_context => 'intranet', render => 1
+    );
+    like( $dom->at('#login_error')->all_text, qr/Please try again/, 'A key prompt can expire' );
+    ok( $dom->at('#login_error[role="alert"]'), 'The failure is announced' );
+    ok( $dom->at('#use_webauthn.focus'),        'Staff can try the key again' );
+    ok(
+        $dom->at('#use_webauthn[aria-describedby="webauthn_help"]') && $dom->at('#webauthn_help'),
+        'Staff who can only use a key have a recovery hint'
+    );
+    my $retry = decode_json( $dom->at('#use_webauthn')->attr('data-options') );
+    is(
+        use_key( $page, $key->get($retry) )->{logged_in_as}, $patron->userid,
+        'The next attempt works'
+    );
+
+    $page = enter_password($patron);
+    t::lib::Mocks::mock_preference( 'staffClientBaseURL', 'https://new.example.org' );
+    $dom = request(
+        $page->{sessionID}, webauthn_response => encode_json( $key->get( $page->{webauthn_options} ) ),
+        koha_login_context => 'intranet', render => 1
+    );
+    like( $dom->at('#login_error')->all_text, qr/can be used at this address/, 'Explain the change of site' );
+    ok( !$dom->at('#use_webauthn'), 'No retry without a usable key' );
+    ok( $dom->at('#logout'),        'Staff can cancel' );
+    t::lib::Mocks::mock_preference( 'staffClientBaseURL',      'https://staff.example.org' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced' );
+    my $new_staff = build_staff_member();
+    $new_staff->auth_method('password')->store;
+    my $setup = enter_password($new_staff);
+    $dom = request( $setup->{sessionID}, request_method => 'GET', render => 1 );
+    ok( $setup->{TwoFA_setup} && $dom->at('#loginform #userid'), 'Leaving setup starts a new login' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced_security_key' );
+    t::lib::Mocks::mock_preference( 'staffClientBaseURL',      q{} );
+    $dom = request( undef, login_userid => $new_staff->userid, login_password => $PASSWORD, render => 1 );
+    ok( $dom->at('#login_error[role="alert"]'),    'Setup explains why no method is available' );
+    ok( !$dom->at('#add_webauthn, #register-2FA'), 'No unusable registration controls' );
+    ok( $dom->at('#logout'),                       'Staff can leave setup' );
+    t::lib::Mocks::mock_preference( 'staffClientBaseURL',      'https://staff.example.org' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
+    $logger->clear;
+    $schema->storage->txn_rollback;
+};
+
 subtest 'Code and security key' => sub {
 
-    plan tests => 8;
+    plan tests => 9;
 
     $schema->storage->txn_begin;
 
-    my $patron = build_staff_member();
-    $patron->encode_secret('nv4v65dpobpxgzldojsxiii')->store;
+    my $patron        = build_staff_member_with_code();
     my $authenticator = t::lib::Mocks::Authenticator->new;
     $authenticator->register($patron);
 
     my $page = enter_password($patron);
+    my $dom  = request( undef, login_userid => $patron->userid, login_password => $PASSWORD, render => 1 );
+    ok( $dom->at('#otp_token') && !$dom->at('#webauthn_help'), 'The code is the alternative to the key' );
     is( $page->{accepts_code}, 1, 'The patron can use a code' );
     ok( $page->{webauthn_options}, 'The patron can use the key' );
 
     my $code = Koha::Auth::TwoFactorAuth->new( { patron => $patron } )->code;
     is( request( $page->{sessionID}, otp_token => $code )->{logged_in_as}, $patron->userid, 'Login with the code' );
     is( C4::Auth::get_session( $page->{sessionID} )->param('2FA-method'),  'otp', 'The session knows what was used' );
+    is( C4::Auth::get_session( $page->{sessionID} )->param('2FA-key-id'),  undef, 'No key was used with a code' );
 
-    is( C4::Auth::get_session( $page->{sessionID} )->param('2FA-key-id'), undef, 'No key was used with a code' );
     $page = enter_password($patron);
     is(
         use_key( $page, $authenticator->get( $page->{webauthn_options} ) )->{logged_in_as}, $patron->userid,
@@ -224,6 +293,100 @@ subtest 'Code and security key' => sub {
     $page = enter_password($patron);
     is( request( $page->{sessionID}, otp_token => $code )->{invalid_otp_token}, 1, 'No code without a secret' );
     is( is_waiting($page),                                                      1, 'The login is not complete' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'Cancel setup after a code has been accepted' => sub {
+    plan tests => 6;
+
+    $schema->storage->txn_begin;
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced_security_key' );
+    my $patron = build_staff_member_with_code();
+    my $page   = enter_password($patron);
+    my $code   = Koha::Auth::TwoFactorAuth->new( { patron => $patron } )->code;
+    my $setup  = request( $page->{sessionID}, otp_token => $code, render => 1 );
+    ok( $setup->at('#login [role=status]'),     'Setup acknowledges the code' );
+    ok( $setup->at('#add_webauthn'),            'Staff can add the required key' );
+    ok( $setup->at('#webauthn_nickname.focus'), 'Keyboard focus starts in the key name field' );
+    ok( !$setup->at('#registration-form'),      'No app is offered for a hardware key requirement' );
+    my $cancel = $setup->at('#logout')->attr('href');
+    is( $cancel, '/cgi-bin/koha/mainpage.pl?logout.x=1', 'Cancel returns to the login page' );
+    my $login = request( $page->{sessionID}, request_method => 'GET', 'logout.x' => 1, render => 1 );
+    ok( $login->at('#loginform #userid'), 'The login form is available again' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'Only some methods are sufficient' => sub {
+
+    plan tests => 19;
+
+    $schema->storage->txn_begin;
+
+    my $patron  = build_staff_member_with_code();
+    my $passkey = t::lib::Mocks::Authenticator->new( { transports => ['internal'] } );
+    my $key     = t::lib::Mocks::Authenticator->new;
+    my $code    = Koha::Auth::TwoFactorAuth->new( { patron => $patron } )->code;
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced_passkey' );
+
+    my $page = enter_password($patron);
+    is( $page->{accepts_code}, 1, 'The patron has nothing better than a code' );
+    my $next_page = request( $page->{sessionID}, otp_token => $code );
+    is( $next_page->{TwoFA_setup},      1,     'The code is not enough to log in, a passkey is needed' );
+    is( $next_page->{confirmed_method}, 'otp', 'Setup can acknowledge the accepted code' );
+    ok( $next_page->{policy}->can_add('passkey'), 'The patron can add one' );
+    is( is_waiting($page), 0, 'The second step is done' );
+    is(
+        ( C4::Auth::check_cookie_auth( $page->{sessionID}, undef ) )[0], 'setup-additional-auth-needed',
+        'The login is not complete'
+    );
+
+    $passkey->register($patron);
+    is(
+        ( C4::Auth::check_cookie_auth( $page->{sessionID}, undef ) )[0], 'setup-additional-auth-needed',
+        'It is not enough to own a passkey'
+    );
+
+    $page = enter_password($patron);
+    is( $page->{accepts_code}, 0, 'The patron has something better than a code' );
+    is( request( $page->{sessionID}, otp_token => $code )->{invalid_otp_token}, 1, 'The code is refused' );
+    is( is_waiting($page),                                                      1, 'The session still waits' );
+    $page = enter_password($patron);
+    is(
+        use_key( $page, $passkey->get( $page->{webauthn_options} ) )->{logged_in_as}, $patron->userid,
+        'The passkey completes the login'
+    );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enforced_security_key' );
+
+    $page      = enter_password($patron);
+    $next_page = use_key( $page, $passkey->get( $page->{webauthn_options} ) );
+    is( $next_page->{TwoFA_setup},      1,         'The passkey is not enough to log in, a hardware key is needed' );
+    is( $next_page->{confirmed_method}, 'passkey', 'Setup can acknowledge the verified passkey' );
+    ok( $next_page->{policy}->can_add('security_key'), 'The patron can add one' );
+    ok( !$next_page->{policy}->can_add('passkey'),     'The patron cannot add another passkey' );
+
+    my $credential = $key->register($patron);
+    $page = enter_password($patron);
+    is_deeply(
+        $page->{webauthn_options}->{allowCredentials}, [ $credential->descriptor ],
+        'The browser is only asked for the hardware key'
+    );
+    is(
+        use_key( $page, $passkey->get( $page->{webauthn_options} ) )->{invalid_webauthn_response}, 1,
+        'The passkey is refused'
+    );
+    $logger->clear;
+    is( is_waiting($page), 1, 'The session still waits' );
+    $page = enter_password($patron);
+    is(
+        use_key( $page, $key->get( $page->{webauthn_options} ) )->{logged_in_as}, $patron->userid,
+        'The hardware key completes the login'
+    );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
 
     $schema->storage->txn_rollback;
 };

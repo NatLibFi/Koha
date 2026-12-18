@@ -103,6 +103,11 @@
                 "You have already added this device or security key. Choose another one."
             );
         }
+        if (error.reason === "not_allowed") {
+            return __(
+                "Koha cannot add this key to your account. Choose a different key or contact your library."
+            );
+        }
         if (error.reason === "login_required") {
             return __("Please log in again.");
         }

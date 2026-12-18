@@ -342,12 +342,24 @@
                 </p>
             </form>
         [% ELSIF TwoFA_setup %]
-            <p>Finish setup on this page. If you leave it, you will need to log in again.</p>
-            [% UNLESS webauthn_unavailable_reason %]
-                [% PROCESS add_key_form next_page => '/cgi-bin/koha/mainpage.pl' message => t('The passkey or security key has been added. You will be redirected to the login screen.') %]
-                <h2>Authenticator app</h2>
+            [% IF confirmed_method == 'otp' %]
+                <p class="alert alert-success" role="status">Code accepted.</p>
+            [% ELSIF confirmed_method == 'passkey' %]
+                <p class="alert alert-success" role="status">Passkey verified.</p>
             [% END %]
-            [% PROCESS registration_form %]
+            [% SET can_add_code = policy.can_add('otp') %]
+            [% IF webauthn_unavailable_reason && !can_add_code %]
+                <div id="login_error" role="alert">You need a passkey or security key to log in, but they cannot be used on this server. Please contact the Koha administrator.</div>
+            [% ELSE %]
+                <p>Finish setup on this page. If you leave it, you will need to log in again.</p>
+                [% UNLESS webauthn_unavailable_reason %]
+                    [% PROCESS add_key_form next_page => '/cgi-bin/koha/mainpage.pl' message => t('The passkey or security key has been added. You will be redirected to the login screen.') %]
+                [% END %]
+                [% IF can_add_code %]
+                    [% UNLESS webauthn_unavailable_reason %]<h2>Authenticator app</h2>[% END %]
+                    [% PROCESS registration_form %]
+                [% END %]
+            [% END %]
             <p>[% PROCESS cancel_login %]</p>
         [% END %]
 

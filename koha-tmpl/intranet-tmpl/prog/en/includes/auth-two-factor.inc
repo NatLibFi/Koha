@@ -47,8 +47,13 @@
 
 [%# Adds a passkey or security key with js/webauthn.js, then goes to next_page. A message is shown before. Needs the policy of the patron. %]
 [% BLOCK add_key_form %]
+    [% SET security_key_only = !policy.is_met_by('passkey') %]
     [% IF TwoFA_setup %]
-        <h2>Add a passkey or security key</h2>
+        [% IF security_key_only %]
+            <h2>Add a security key</h2>
+        [% ELSE %]
+            <h2>Add a passkey or security key</h2>
+        [% END %]
     [% END %]
     <div id="webauthn_error" class="alert alert-warning" role="alert" hidden></div>
     <div id="webauthn_login_again" role="alert" hidden>[% PROCESS login_again %]</div>
@@ -59,7 +64,13 @@
             Koha could not confirm whether your key was added. <a href="[% next_page | url %]">Check your list of keys</a> before trying again.
         [% END %]
     </div>
-    <p>Choose a passkey on your phone or computer, or connect a security key.</p>
+    [% IF security_key_only %]
+        <p>Your library requires a hardware security key. Insert or connect your key to add it.</p>
+    [% ELSIF !policy.is_met_by('otp') %]
+        <p>Your library requires a passkey or security key. Use your phone, computer or security key to add one.</p>
+    [% ELSE %]
+        <p>Choose a passkey on your phone or computer, or connect a security key.</p>
+    [% END %]
     [% IF TwoFA_setup %]
         <p>After adding your key, log in again.</p>
     [% END %]
@@ -71,7 +82,7 @@
         <p class="hint" id="webauthn_name_hint">Choose a name you will recognize, for example "Blue security key". Only Koha shows this name. You can change it later.</p>
         <fieldset class="action">
             <button type="submit" id="add_webauthn" class="btn btn-primary" data-base-url="[% Koha.Preference('staffClientBaseURL') | html %]" data-next-page="[% next_page | html %]" data-message="[% message | html %]"
-                ><i class="fa fa-key" aria-hidden="true"></i> Add a passkey or security key</button
+                ><i class="fa fa-key" aria-hidden="true"></i> [% IF security_key_only %]<span>Add a security key</span>[% ELSE %]<span>Add a passkey or security key</span>[% END %]</button
             >
         </fieldset>
     </form>
