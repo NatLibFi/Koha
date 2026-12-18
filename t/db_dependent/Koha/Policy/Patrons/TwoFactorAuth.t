@@ -20,7 +20,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 3;
+use Test::More tests => 4;
 
 use Koha::Database;
 use Koha::Policy::Patrons::TwoFactorAuth;
@@ -33,15 +33,20 @@ my $builder = t::lib::TestBuilder->new;
 
 subtest 'is_enabled' => sub {
 
-    plan tests => 3;
+    plan tests => 4;
 
-    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'disabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'disabled' );
     ok( !Koha::Policy::Patrons::TwoFactorAuth->is_enabled, 'Nobody needs a second factor' );
 
     for my $value (qw( enabled enforced )) {
         t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', $value );
         ok( Koha::Policy::Patrons::TwoFactorAuth->is_enabled, "A second factor can be needed when $value" );
     }
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'enforced' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 'disabled' );
+    ok( Koha::Policy::Patrons::TwoFactorAuth->is_enabled, 'Superlibrarians need a second factor' );
 };
 
 subtest 'requirement and next_step' => sub {
@@ -50,7 +55,9 @@ subtest 'requirement and next_step' => sub {
 
     $schema->storage->txn_begin;
 
-    my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', 'inherit' );
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 4 } } );
 
     my @logins = (
 
@@ -73,6 +80,45 @@ subtest 'requirement and next_step' => sub {
         is( $policy->requirement, $requirement, "Required: $requirement" ) if $auth_method eq 'password';
         is( $policy->next_step,   $next_step,   "$requirement, $auth_method" );
     }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'requirement for superlibrarians' => sub {
+
+    plan tests => 13;
+
+    $schema->storage->txn_begin;
+
+    my $librarian      = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 4 } } );
+    my $superlibrarian = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 1 } } );
+
+    my @settings = (
+
+        # for staff   for superlibrarians   what applies to them
+        [ 'disabled', 'inherit',  'disabled' ],
+        [ 'disabled', 'enforced', 'enforced' ],
+        [ 'enabled',  'inherit',  'enabled' ],
+        [ 'enabled',  'enforced', 'enforced' ],
+        [ 'enforced', 'inherit',  'enforced' ],
+        [ 'enforced', 'enforced', 'enforced' ],
+    );
+
+    for my $setting (@settings) {
+        my ( $staff, $superlibrarians, $requirement ) = @$setting;
+
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',                 $staff );
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationAsSuperlibrarian', $superlibrarians );
+
+        is( $librarian->two_factor_policy->requirement, $staff, "$staff, $superlibrarians: a staff member" );
+        is(
+            $superlibrarian->two_factor_policy->requirement, $requirement,
+            "$staff, $superlibrarians: a superlibrarian"
+        );
+    }
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'something else' );
+    is( $librarian->two_factor_policy->requirement, 'enabled', 'An unknown value does not disable it' );
 
     $schema->storage->txn_rollback;
 };
