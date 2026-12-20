@@ -141,7 +141,7 @@ SKIP: {
         my $secret32 = $patron->decoded_secret;
         {    # ok first try
             $driver->get( $mainpage . q|?logout.x=1| );
-            $driver->get( $s->base_url . q|circ/circulation.pl?borrowernumber=| . $patron->borrowernumber );
+            $driver->get( $s->base_url . q|suggestion/suggestion.pl| );
             like( $driver->get_title, qr(Log in to Koha), 'Must be on the first auth screen' );
             fill_login_form($s);
             like( $driver->get_title, qr(Two-factor authentication), 'Must be on the second auth screen' );
@@ -152,7 +152,7 @@ SKIP: {
             $auth->clear;
             $driver->find_element('//form[@id="loginform"]//input[@id="otp_token"]')->send_keys($code);
             $driver->find_element('//input[@type="submit"]')->click;
-            like( $driver->get_title, qr(Checking out to ), 'Must be redirected to the original page' );
+            like( $driver->get_title, qr(Suggestions), 'Purchase suggestions open after two-factor login' );
         }
 
         {    # second try and logout
