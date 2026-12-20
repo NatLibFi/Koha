@@ -888,6 +888,7 @@ sub checkauth {
 
     my $session;
     my $invalid_otp_token;
+    my $verified_otp;
     my $require_2FA = (
         $type ne "opac"    # Only available for the staff interface
             && C4::Context->preference('TwoFactorAuthentication') ne "disabled"
@@ -943,12 +944,12 @@ sub checkauth {
             && $auth_state eq 'additional-auth-needed'
             && ( my $otp_token = $query->param('otp_token') ) )
         {
-            my $patron   = Koha::Patrons->find( { userid => $userid } );
-            my $auth     = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
-            my $verified = $auth->verify($otp_token)
+            my $patron = Koha::Patrons->find( { userid => $userid } );
+            my $auth   = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
+            $verified_otp = $auth->verify($otp_token)
                 || Koha::Auth::TwoFactorAuth->verify_email_code( $session, $patron, 'login', $otp_token );
             $auth->clear;
-            if ($verified) {
+            if ($verified_otp) {
 
                 # The token is correct, the user is fully logged in!
                 $session->clear( ['2FA-email-code'] );
@@ -1444,6 +1445,22 @@ sub checkauth {
 
         if ( !$skip_csrf_check && $query->param('invalid_csrf_token') ) {
             Koha::Exceptions::Token::WrongCSRFToken->throw;
+        }
+
+        # Reload the page without resubmitting the code. An interrupted write still needs its POST.
+        if (   $verified_otp
+            && $auth_state eq 'completed'
+            && $request_method eq 'POST'
+            && ( $op // q{} ) !~ m{^cud-}
+            && !$params->{do_not_print} )
+        {
+            my $uri = URI->new( get_script_name() );
+            $uri->query( $query->query_string =~ tr/;/&/r );
+            $uri->query_param_delete($_)
+                foreach qw( login_userid login_password login_op koha_login_context csrf_token otp_token ),
+                qw( branch desk_id register_id );
+            print $query->redirect( -uri => $uri->as_string, -cookie => $cookie, -status => '303 See other' );
+            safe_exit;
         }
 
         # In case, that this request was a login attempt, we want to prevent that users can repost the opac login

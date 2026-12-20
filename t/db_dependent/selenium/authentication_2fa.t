@@ -134,7 +134,7 @@ SKIP: {
     };
 
     subtest 'Login' => sub {
-        plan tests => 18;
+        plan tests => 20;
 
         my $mainpage = $s->base_url . q|mainpage.pl|;
 
@@ -178,6 +178,7 @@ SKIP: {
 
             $driver->get( $mainpage . q|?logout.x=1| );
             $driver->get( $s->base_url . q|circ/circulation.pl?borrowernumber=| . $patron->borrowernumber );
+            my $url = $driver->get_current_url;
             like( $driver->get_title, qr(Log in to Koha), 'Must be on the first auth screen' );
             like( login_error($s), qr(Session timed out) );
             fill_login_form($s);
@@ -193,6 +194,15 @@ SKIP: {
             $driver->find_element('//form[@id="loginform"]//input[@id="otp_token"]')->send_keys($code);
             $driver->find_element('//input[@type="submit"]')->click;
             like( $driver->get_title, qr(Checking out to ), 'Must be redirected to the original page' );
+        SKIP: {
+                skip 'Avoid the resubmission prompt on a failed redirect', 1
+                    unless is( $driver->get_current_url, $url, 'Return to the original URL after login' );
+                $driver->refresh;
+                like(
+                    $driver->get_title, qr(Checking out to ),
+                    'Refreshing the page keeps the staff member logged in'
+                );
+            }
         }
     };
 

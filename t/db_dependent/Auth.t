@@ -359,7 +359,8 @@ subtest 'checkauth() tests' => sub {
 
         $otp_token = "good";
         $verified  = 1;
-        ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
+        ( $userid, $cookie, $sessionID, $flags ) =
+            C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet', undef, undef, { do_not_print => 1 } );
         is( $userid, $patron->userid, 'Succesful login' );
         is(
             C4::Auth::get_session($sessionID)->param('waiting-for-2FA'), 0,
@@ -384,7 +385,8 @@ subtest 'checkauth() tests' => sub {
             }
         );
         $session->flush;
-        ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
+        ( $userid, $cookie, $sessionID, $flags ) =
+            C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet', undef, undef, { do_not_print => 1 } );
         $session = C4::Auth::get_session($sessionID);
         is( $session->param('waiting-for-2FA'), 0,     'Email code completes login' );
         is( $session->param('2FA-email-code'),  undef, 'Login consumes the code' );
