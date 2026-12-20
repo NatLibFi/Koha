@@ -1,7 +1,8 @@
 #!/usr/bin/perl
 
 use Modern::Perl;
-use Test::More tests => 4;
+use Test::More tests => 5;
+use Test::MockTime qw( set_fixed_time restore_time );
 use Test::NoWarnings;
 use Test::Exception;
 use Test::MockModule;
@@ -123,5 +124,61 @@ subtest 'verify' => sub {
     $verified = $auth->verify( $code, undef, undef, ( $timestamp + 330 ), undef );
     is( $verified, 0, "code valid within 5.5 minutes" );
 
+    $schema->storage->txn_rollback;
+};
+
+subtest 'Emailed codes' => sub {
+    plan tests => 13;
+    $schema->storage->txn_begin;
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback',     1 );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailCodeValidity', 5 );
+
+    my $patron  = $builder->build_object( { class => 'Koha::Patrons' } );
+    my $session = C4::Auth::get_session('');
+    my $auth    = 'Koha::Auth::TwoFactorAuth';
+    my $start   = 1694137679;                                             # Last second of a 30-second app code interval
+    set_fixed_time($start);
+
+    my $letters = Test::MockModule->new('C4::Letters');
+    my $values;
+    $letters->mock( 'GetPreparedLetter',  sub { my %args = @_; $values = $args{substitute}; return {}; } );
+    $letters->mock( 'EnqueueLetter',      sub { return 1 } );
+    $letters->mock( 'SendQueuedMessages', sub { return } );
+    $letters->mock( 'GetMessage',         sub { return { status => 'sent' } } );
+
+    ok( $auth->send_email_code( $session, $patron, 'login' ), 'Sent a login code' );
+    is( $values->{otp_minutes}, 5, 'The notice receives the configured lifetime' );
+    my $code  = $values->{otp_token};
+    my $check = sub { $auth->verify_email_code( $session, $patron, 'login', $_[0] ) };
+    ok( !$auth->verify_email_code( $session, $patron, 'registration', $code ), 'Separate registration code' );
+    set_fixed_time( $start + 60 );
+    is( $auth->email_cooldown_remaining($session), 0, 'Can resend while the first code is still valid' );
+    $letters->mock( 'GetMessage', sub { return { status => 'failed' } } );
+    ok( !$auth->send_email_code( $session, $patron, 'login' ), 'Failed to send a replacement' );
+    set_fixed_time( $start + 299 );
+    ok( $check->($code),  'Original code still works at 299 seconds' );
+    ok( !$check->($code), 'Code is consumed' );
+
+    $letters->mock( 'GetMessage', sub { return { status => 'sent' } } );
+    my $random = Test::MockModule->new('Bytes::Random::Secure');
+    my @codes  = ( '012345', '654321', '001122' );
+    $random->mock( 'string_from', sub { return shift @codes } );
+    $auth->send_email_code( $session, $patron, 'login' );
+    set_fixed_time( $start + 359 );
+    $auth->send_email_code( $session, $patron, 'login' );
+    ok( !$check->('012345'), 'A successful resend replaces the previous code' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 0 );
+    ok( !$check->('654321'), 'The email option must still be enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
+    t::lib::Mocks::mock_config( 'mfa_range', 10 );
+    set_fixed_time( $start + 659 );
+    ok( !$check->('654321'), 'Expired at 300 seconds regardless of the app range' );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailCodeValidity', 0 );
+    ok( $auth->send_email_code( $session, $patron, 'login' ), 'Invalid preference falls back to one minute' );
+    is( $values->{otp_minutes}, 1, 'Default lifetime in notice' );
+    set_fixed_time( $start + 719 );
+    ok( !$check->('001122'), 'Default lifetime ends at 60 seconds' );
+    restore_time();
     $schema->storage->txn_rollback;
 };

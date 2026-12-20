@@ -16,11 +16,13 @@ package Koha::Auth::TwoFactorAuth;
 # along with Koha; if not, see <https://www.gnu.org/licenses>.
 
 use Modern::Perl;
+use Bytes::Random::Secure;
 use GD::Barcode;
 use MIME::Base64 qw( encode_base64 );
 
 use C4::Context;
 use C4::Letters;
+use Koha::AuthUtils qw( hash_password );
 use Koha::Exceptions;
 use Koha::Exceptions::Patron;
 
@@ -152,19 +154,79 @@ sub email_cooldown_remaining {
     return $remaining > 0 ? $remaining : 0;
 }
 
-=head3 record_email_sent
+=head3 send_email_code
 
-    Koha::Auth::TwoFactorAuth->record_email_sent($session);
-
-Remember that a code has just been sent by email in this session.
+Send a code for login or registration. Replace the previous code only
+after successful delivery to the mail server. Keep the resend delay
+independent of how long the code is valid.
 
 =cut
 
-sub record_email_sent {
-    my ( $class, $session ) = @_;
+sub send_email_code {
+    my ( $class, $session, $patron, $purpose ) = @_;
 
+    my $minutes = C4::Context->preference('TwoFactorAuthenticationEmailCodeValidity') // 1;
+    $minutes = 1 unless $minutes =~ /\A[1-5]\z/;
+
+    my $code    = Bytes::Random::Secure->new( NonBlocking => 1 )->string_from( '0123456789', 6 );
+    my $expires = time + 60 * $minutes;
+    my $letter  = C4::Letters::GetPreparedLetter(
+        module      => 'members',
+        letter_code => '2FA_OTP_TOKEN',
+        branchcode  => $patron->branchcode,
+        substitute  => { otp_token => $code, otp_minutes => $minutes },
+        tables      => { borrowers => $patron->unblessed },
+    );
+    my $message_id = C4::Letters::EnqueueLetter(
+        {
+            letter                 => $letter,
+            borrowernumber         => $patron->borrowernumber,
+            message_transport_type => 'email',
+        }
+    );
+    return 0 unless $message_id;
+    C4::Letters::SendQueuedMessages( { message_id => $message_id } );
+    my $message = C4::Letters::GetMessage($message_id);
+    return 0 unless $message && $message->{status} eq 'sent';
+
+    $session->param(
+        '2FA-email-code',
+        {
+            hash           => hash_password($code),
+            expires        => $expires,
+            borrowernumber => $patron->borrowernumber,
+            purpose        => $purpose,
+        }
+    );
     $session->param( '2FA-email-sent-at', time );
     $session->flush;
+    return 1;
+}
+
+=head3 verify_email_code
+
+Return undef if no code is pending for this patron and purpose, false
+for an invalid code, or true on success. Consume the code on success.
+
+=cut
+
+sub verify_email_code {
+    my ( $class, $session, $patron, $purpose, $code ) = @_;
+
+    my $pending = $session && $session->param('2FA-email-code');
+    return
+           unless $pending
+        && $pending->{purpose} eq $purpose
+        && $pending->{borrowernumber} == $patron->borrowernumber
+        && C4::Context->preference('TwoFactorAuthenticationEmailFallback');
+
+    return 0 if time >= $pending->{expires};
+    return 0 unless defined $code && $code =~ /\A[0-9]{6}\z/;
+    return 0 unless hash_password( $code, $pending->{hash} ) eq $pending->{hash};
+
+    $session->clear( ['2FA-email-code'] );
+    $session->flush;
+    return 1;
 }
 
 1;

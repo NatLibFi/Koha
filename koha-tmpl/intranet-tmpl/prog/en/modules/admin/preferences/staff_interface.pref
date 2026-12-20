@@ -220,3 +220,13 @@ Staff interface:
                   1: Allow
                   0: "Don't allow"
             - staff members to request their two-factor authentication code by email at login. Emailed codes are only as secure as the staff member's mailbox, so choose "Don't allow" to require the authenticator app. This setting also controls whether staff can enrol in two-factor authentication using email instead of an app. Staff who enrolled by email can only log in with emailed codes, so turning this off will lock them out until their two-factor authentication is reset.
+        -
+            - Accept a two-factor authentication code sent by email for
+            - pref: TwoFactorAuthenticationEmailCodeValidity
+              choices:
+                  1: "1 minute"
+                  2: "2 minutes"
+                  3: "3 minutes"
+                  4: "4 minutes"
+                  5: "5 minutes"
+            - from the time Koha generates it. This applies to setup and login. Sending a new code replaces the previous one. Codes from authenticator apps are unaffected.

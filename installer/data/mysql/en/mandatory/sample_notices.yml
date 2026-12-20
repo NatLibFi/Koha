@@ -1861,7 +1861,7 @@ tables:
             - "Dear [% borrower.firstname %] [% borrower.surname %] ([% borrower.cardnumber %])"
             - ""
             - "Your authentication token is [% otp_token %]."
-            - "It is valid one minute."
+            - "Use the most recent code. It expires [% IF otp_minutes == 1 %]one minute[% ELSE %][% otp_minutes %] minutes[% END %] after Koha generates it."
 
         - module: members
           code: ACCOUNTS_SUMMARY

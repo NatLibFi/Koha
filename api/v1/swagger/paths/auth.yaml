@@ -140,7 +140,7 @@
       - 2fa
     summary: Start a two-factor registration using email
     description: |
-      Generates a secret that is kept server side in the session and emails a code derived from it to the patron.
+      Emails a one-time code to the patron to confirm registration in this session.
       Possible `error` values on failure: `email_fallback_disabled`, `session_required`, `no_email`, `email_not_sent`, `too_many_requests`.
     produces:
       - application/json

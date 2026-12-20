@@ -278,7 +278,7 @@ subtest 'checkauth() tests' => sub {
     };
 
     subtest 'Two-factor authentication' => sub {
-        plan tests => 22;
+        plan tests => 24;
 
         t::lib::Mocks::mock_preference( 'StaffLoginRestrictLibraryByIP', 0 );
 
@@ -366,6 +366,30 @@ subtest 'checkauth() tests' => sub {
             'Second auth no longer required if OTP token has been verified'
         );
         logout($cgi);
+
+        # A code from the current login email also completes the second step.
+        t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
+        $verified  = 0;
+        $otp_token = undef;
+        ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
+        $session   = C4::Auth::get_session($sessionID);
+        $otp_token = '012345';
+        $session->param(
+            '2FA-email-code',
+            {
+                hash           => hash_password($otp_token),
+                expires        => time + 60,
+                borrowernumber => $patron->borrowernumber,
+                purpose        => 'login',
+            }
+        );
+        $session->flush;
+        ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
+        $session = C4::Auth::get_session($sessionID);
+        is( $session->param('waiting-for-2FA'), 0,     'Email code completes login' );
+        is( $session->param('2FA-email-code'),  undef, 'Login consumes the code' );
+        logout($cgi);
+        $otp_token = undef;
 
         # Too many wrong OTP tokens: a new login is required
         ( $userid, $cookie, $sessionID, $flags ) = C4::Auth::checkauth( $cgi, 'authrequired', undef, 'intranet' );
