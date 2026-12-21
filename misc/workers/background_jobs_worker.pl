@@ -36,6 +36,7 @@ You can specify some queues only (using --queue, which is repeatable) if you wan
                               don't get from the RabbitMQ queue
 --process_new_on_start        get all new jobs from DB directly,
                               process them, then continue
+--drain_not_found_jobs        drain not found in DB queue jobs
 
 Max processes will be set from the command line option, the environment variable MAX_PROCESSES, or the koha-conf file, in that order of precedence.
 By default the script will only run one job at a time.
@@ -79,6 +80,7 @@ $SIG{'PIPE'} = 'IGNORE';    # See BZ 35111; added to ignore PIPE error when conn
 
 my $process_new_and_quit;
 my $process_new_on_start;
+my $drain_not_found_jobs;
 
 my ( $help, @queues );
 
@@ -94,6 +96,7 @@ my $max_retries       = $ENV{MAX_RETRIES} || 10;
 GetOptions(
     'process_new_and_quit' => \$process_new_and_quit,
     'process_new_on_start' => \$process_new_on_start,
+    'drain_not_found_jobs' => \$drain_not_found_jobs,
     'm|max-processes=i' => \$max_processes,
     'h|help'            => \$help,
     'queue=s'           => \@queues,
@@ -213,6 +216,16 @@ while (1) {
         }
 
         unless ($job) {
+
+            if ($drain_not_found_jobs) {
+                Koha::Logger->get( { interface => 'worker' } )
+                    ->warn( sprintf "Job %s drained.", $args->{job_id} );
+
+                # nack without requeue, we do not want to process this frame again
+                $conn->nack( { frame => $frame, requeue => 'false' } );
+                next;
+            }
+
             $not_found_retries->{ $args->{job_id} } //= 0;
             if ( ++$not_found_retries->{ $args->{job_id} } >= $max_retries ) {
                 Koha::Logger->get( { interface => 'worker' } )
@@ -231,6 +244,10 @@ while (1) {
             Time::HiRes::sleep(0.5);
             next;
         }
+        elsif ($drain_not_found_jobs) {
+            break;
+        }
+
         $conn->ack( { frame => $frame } );
 
         $pm->start and next;
