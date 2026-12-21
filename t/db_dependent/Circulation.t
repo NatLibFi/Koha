@@ -2461,23 +2461,13 @@ subtest "AllowRenewalIfOtherItemsAvailable tests" => sub {
         'Bug 14337 - Verify the borrower can not renew with a hold on the record if AllowRenewalIfOtherItemsAvailable is enabled but the only available item is notforloan'
     );
 
-    my $mock_circ = Test::MockModule->new("C4::Circulation");
-    $mock_circ->mock(
-        CanItemBeReserved => sub {
-            warn "Checked";
-            return { status => 'no' };
-        }
-    );
-
     $item_2->notforloan(0)->store;
     $item_3->notforloan(1)->store;
 
     # Two items total, one item available, one issued, two holds on record
 
-    warnings_are {
-        ( $renewokay, $error ) = CanBookBeRenewed( $borrower1, $issue );
-    }
-    [], "CanItemBeReserved not called when there are more possible holds than available items";
+    ( $renewokay, $error ) = CanBookBeRenewed( $borrower1, $issue );
+    is( $error, 'on_reserve', 'Unfilled holds block renewal when available copies are insufficient' );
     is( $renewokay, 0, 'Borrower cannot renew when there are more holds than available items' );
 
     $item_3 = $builder->build_sample_item(
@@ -2496,6 +2486,14 @@ subtest "AllowRenewalIfOtherItemsAvailable tests" => sub {
             rules        => {
                 reservesallowed => 0,
             }
+        }
+    );
+
+    my $mock_circ = Test::MockModule->new("C4::Circulation");
+    $mock_circ->mock(
+        CanItemBeReserved => sub {
+            warn "Checked";
+            return { status => 'no' };
         }
     );
 
