@@ -108,6 +108,33 @@ enable_existing_instances() {
     systemctl enable koha-common.service 2>/dev/null || true
 }
 
+# Older systemd packages linked Zebra unconditionally. The start guard
+# cannot remove those links or stop a pending automatic restart. Respect
+# explicit opt-in and require positive ES evidence for a legacy omission.
+retire_unwanted_zebra() (
+    [ -r "$DEFAULTS" ] || return 0
+    . "$DEFAULTS"
+    case "${USE_ZEBRA_SEARCH:-}" in
+        no) instances=$(koha-list --enabled) || return 0 ;;
+        '') instances=$(koha-list --enabled --elasticsearch) || return 0 ;;
+        *) return 0 ;;
+    esac
+
+    for instance in $instances; do
+        unit="koha-zebra@${instance}.service"
+        if systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+            systemctl disable "$unit" || continue
+        fi
+        # is-active alone misses activating/auto-restart.
+        state=$(systemctl show --property=ActiveState --value "$unit") || continue
+        case "$state" in
+            active|activating|reloading|refreshing)
+                deb-systemd-invoke stop "$unit" || true
+                ;;
+        esac
+    done
+)
+
 case "$1" in
     configure)
         if [ -z "$2" ]; then
@@ -123,6 +150,7 @@ case "$1" in
             # Upgrade: restart the running per-component units so they pick
             # up new code and unit files. deb-systemd-invoke takes unit
             # names, not patterns, so enumerate them first.
+            retire_unwanted_zebra
             units=$(systemctl list-units --plain --no-legend --state=active 'koha-*@*.service' 2>/dev/null | awk '{print $1}')
             if [ -n "$units" ]; then
                 # shellcheck disable=SC2086
