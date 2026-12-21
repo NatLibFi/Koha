@@ -128,6 +128,86 @@
     x-koha-authorization:
       permissions:
         catalogue: "1"
+/auth/two-factor/registration/email:
+  post:
+    x-mojo-to: TwoFactorAuth#email_registration
+    operationId: Two factor register email
+    tags:
+      - 2fa
+    summary: Start a two-factor registration using email
+    description: |
+      Generates a secret that is kept server side in the session and emails a code derived from it to the patron.
+      Possible `error` values on failure: `email_fallback_disabled`, `session_required`, `no_email`, `email_not_sent`.
+    produces:
+      - application/json
+    responses:
+      "200":
+        description: The code has been sent
+        schema:
+          type: object
+          additionalProperties: false
+      "400":
+        description: Bad request
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "401":
+        description: Authentication required
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "403":
+        description: Access forbidden
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "500":
+        description: |
+          Internal server error. Possible `error_code` attribute values:
+
+          * `internal_server_error`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+    x-koha-authorization:
+      permissions:
+        catalogue: "1"
+/auth/two-factor/registration/email/verification:
+  post:
+    x-mojo-to: TwoFactorAuth#email_verification
+    operationId: Two factor register email verification
+    tags:
+      - 2fa
+    summary: Verify a two-factor registration using email
+    parameters:
+      - name: pin_code
+        in: formData
+        description: the code received by email
+        required: true
+        type: string
+    produces:
+      - application/json
+    responses:
+      "204":
+        description: OK
+      "400":
+        description: Bad request
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "401":
+        description: Authentication required
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "403":
+        description: Access forbidden
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+      "500":
+        description: |
+          Internal server error. Possible `error_code` attribute values:
+
+          * `internal_server_error`
+        schema:
+          $ref: "../swagger.yaml#/definitions/error"
+    x-koha-authorization:
+      permissions:
+        catalogue: "1"
 /auth/providers:
   get:
     x-mojo-to: Auth::Providers#list

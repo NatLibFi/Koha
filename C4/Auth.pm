@@ -1533,8 +1533,10 @@ sub checkauth {
     }
 
     if ( $auth_state eq 'setup-additional-auth-needed' ) {
+        my $patron = Koha::Patrons->find( { userid => $userid } );
         $template->param(
-            TwoFA_setup => 1,
+            TwoFA_setup          => 1,
+            notice_email_address => $patron->notice_email_address,
         );
     }
 
