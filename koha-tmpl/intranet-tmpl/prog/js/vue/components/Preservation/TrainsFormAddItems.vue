@@ -217,7 +217,7 @@ export default {
             let trainItems = items.value.map(item => {
                 return {
                     item_id: item.item_id,
-                    processsing_id: processing_id.value,
+                    processing_id: processing_id.value,
                     attributes: attributes.value.map(a => {
                         let value =
                             a.type == "db_column"

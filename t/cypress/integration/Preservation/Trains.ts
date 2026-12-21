@@ -680,6 +680,9 @@ describe("Trains", () => {
                 expect(req.body).to.have.length(2);
                 req.body.forEach((item, index) => {
                     expect(item.item_id).to.equal(index + 1);
+                    expect(item.processing_id).to.equal(
+                        train.default_processing_id
+                    );
                     expect(
                         item.attributes
                             .filter(a => a.processing_attribute_id === 3)
