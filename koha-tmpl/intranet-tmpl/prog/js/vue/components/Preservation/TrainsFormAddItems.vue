@@ -199,17 +199,17 @@ export default {
                 : item[api_attribute];
         };
         const addAttribute = processing_attribute_id => {
-            let last_index = attributes.findLastIndex(
+            let last_index = attributes.value.findLastIndex(
                 attribute =>
                     attribute.processing_attribute_id == processing_attribute_id
             );
             let new_attribute = (({ value, ...keepAttrs }) => keepAttrs)(
-                attributes[last_index]
+                attributes.value[last_index]
             );
-            attributes.splice(last_index + 1, 0, new_attribute);
+            attributes.value.splice(last_index + 1, 0, new_attribute);
         };
         const removeAttribute = counter => {
-            attributes.splice(counter, 1);
+            attributes.value.splice(counter, 1);
         };
         const onSubmit = e => {
             e.preventDefault();
