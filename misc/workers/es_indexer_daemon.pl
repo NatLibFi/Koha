@@ -31,6 +31,7 @@ Options:
                             don't get from the RabbitMQ queue
    --process_new_on_start   get all new jobs from DB directly,
                             process them, then continue
+   --drain_not_found_jobs   drain not found in DB queue jobs
    --redo_since_seconds_ago how many seconds to go back when reindexing,
                             re-doing all job statuses
    --redo_since_since_date  reindex from a specific date,
@@ -96,6 +97,7 @@ use Koha::SearchEngine::Indexer;
 
 my $process_new_and_quit;
 my $process_new_on_start;
+my $drain_not_found_jobs;
 my $redo_since_seconds_ago;
 my $redo_since_since_date;
 
@@ -113,6 +115,7 @@ my $max_retries       = $ENV{MAX_RETRIES} || 10;
 GetOptions(
     'process_new_and_quit' => \$process_new_and_quit,
     'process_new_on_start' => \$process_new_on_start,
+    'drain_not_found_jobs' => \$drain_not_found_jobs,
     'redo_since_seconds_ago=i' => \$redo_since_seconds_ago,
     'redo_since_since_date=s' => \$redo_since_since_date,
     'm|max-processes=i' => \$max_processes,
@@ -259,6 +262,16 @@ while (1) {
         }
 
         unless ($job) {
+
+            if ($drain_not_found_jobs) {
+                Koha::Logger->get( { interface => 'worker' } )
+                    ->warn( sprintf "Job %s drained.", $args->{job_id} );
+
+                # nack without requeue, we do not want to process this frame again
+                $conn->nack( { frame => $frame, requeue => 'false' } );
+                next;
+            }
+
             $not_found_retries->{ $args->{job_id} } //= 0;
             if ( ++$not_found_retries->{ $args->{job_id} } >= $max_retries ) {
                 Koha::Logger->get( { interface => 'worker' } )
@@ -277,6 +290,10 @@ while (1) {
             Time::HiRes::sleep(0.5);
             next;
         }
+        elsif ($drain_not_found_jobs) {
+            break;
+        }
+
         $conn->ack( { frame => $frame } );
 
         push @jobs, $job;
