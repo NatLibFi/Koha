@@ -273,7 +273,19 @@ foreach my $field (@fields) {
 }
 
 my ( $holdingbrtagf, $holdingbrtagsubf ) = &GetMarcFromKohaField("items.holdingbranch");
-@item_loop = sort { $a->{$holdingbrtagsubf} cmp $b->{$holdingbrtagsubf} } @item_loop;
+@item_loop = sort {
+    my $x = $a->{$holdingbrtagsubf};
+    if( not defined $x ) {
+        warn  "[NTWIP] Undefined value for items.holdingbranch tag $holdingbrtagf$holdingbrtagsubf for biblio $biblionumber, var \$a";
+        $x = '';
+    }
+    my $y = $b->{$holdingbrtagsubf};
+    if( not defined $y ) {
+        warn  "[NTWIP] Undefined value for items.holdingbranch tag $holdingbrtagf$holdingbrtagsubf for biblio $biblionumber, var \$b";
+        $y = '';
+    }
+    $x cmp $y;
+} @item_loop;
 
 @item_subfield_codes = uniq @item_subfield_codes;
 
