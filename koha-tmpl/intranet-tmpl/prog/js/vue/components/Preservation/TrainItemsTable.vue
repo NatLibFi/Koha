@@ -415,6 +415,10 @@ export default {
             selectAll,
             clearAll,
             printSelected,
+            editItem,
+            removeItem,
+            printSlip,
+            selectTrainForCopy,
         };
     },
     props: {

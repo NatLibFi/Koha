@@ -607,6 +607,10 @@ describe("Trains", () => {
             train_items[1],
             train_items[2],
         ];
+        train_with_3_items.closed_on = "2023-04-05T10:17:27+00:00";
+        train_with_3_items.sent_on = "2023-04-05T10:18:27+00:00";
+        train_with_3_items.received_on = "2023-04-05T10:19:27+00:00";
+        train_with_3_items.items[0].processing.letter_code = "PRES_TEST";
         cy.intercept(
             "GET",
             "/api/v1/preservation/trains/" + train.train_id,
@@ -620,6 +624,29 @@ describe("Trains", () => {
                 cy.get(`#item_${i}`).contains(re);
             });
         });
+        cy.get('#item_0 a[title="Remove"]').click();
+        cy.get("#confirmation").contains("No, do not remove").click();
+        cy.get("#item_0").should("exist");
+        cy.window().then(win => {
+            cy.stub(win, "open").as("preservationPrint");
+        });
+        cy.get('#item_0 a[title="Print"]').click();
+        cy.get("@preservationPrint").should(
+            "have.been.calledWith",
+            "/cgi-bin/koha/preservation/print_slip.pl?train_item_id=1",
+            "_blank"
+        );
+        cy.get('#item_0 a[title="Copy"]').click();
+        cy.get("#confirmation").contains("Copy item to the following train");
+        cy.get("#confirmation").contains("Cancel").click();
+        cy.intercept("GET", "/api/v1/preservation/trains/1/items/1", {
+            ...train_items[0],
+            catalogue_item: get_items()[0],
+        });
+        cy.get('#item_0 a[title="Edit"]').click();
+        cy.get("#trains_add_item #processing .vs__selected").contains(
+            get_processings()[0].name
+        );
     });
 
     it("Add to waiting list then add to a train", () => {
