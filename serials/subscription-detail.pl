@@ -97,7 +97,7 @@ if ( $op eq "cud-close" ) {
     }
 
     # If it's ok to delete the subscription, we do so
-    if ( $issueconfirmed eq "1" ) {
+    if ( $issueconfirmed and $issueconfirmed eq "1" ) {
         &DelSubscription($subscriptionid);
         print $query->redirect("/cgi-bin/koha/serials/serials-home.pl");
         exit;
