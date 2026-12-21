@@ -26,6 +26,7 @@ use t::lib::TestBuilder;
 use t::lib::Mocks;
 
 use Koha::Database;
+use Koha::Notice::Messages;
 
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
@@ -195,11 +196,12 @@ subtest 'Prevent overwriting an existing secret' => sub {
 
 subtest 'send_otp_token' => sub {
 
-    plan tests => 11;
+    plan tests => 15;
 
     $schema->storage->txn_begin;
 
-    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication',              'enabled' );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
 
     my $patron = $builder->build_object(
         {
@@ -254,6 +256,19 @@ subtest 'send_otp_token' => sub {
 
     # Everything is ok, the email will be sent
     $t->request_ok($tx)->status_is(200);
+
+    # Email fallback disabled: refused and nothing is sent
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 0 );
+    my $queued = Koha::Notice::Messages->search( { borrowernumber => $patron->borrowernumber } )->count;
+    $tx = $t->ua->build_tx( POST => "/api/v1/auth/otp/token_delivery" );
+    $tx->req->cookies( { name => 'CGISESSID', value => $session->id } );
+    $tx->req->env( { REMOTE_ADDR => $remote_address } );
+    $t->request_ok($tx)->status_is(403)->json_is( { error => 'email_fallback_disabled' } );
+    is(
+        Koha::Notice::Messages->search( { borrowernumber => $patron->borrowernumber } )->count,
+        $queued, 'No message was queued'
+    );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailFallback', 1 );
 
     # Change flags: not enough authorization anymore
     $patron->flags(16)->store;
