@@ -26,6 +26,9 @@ use Koha::Exceptions::Patron;
 
 use base qw( Auth::GoogleAuth );
 
+use constant MAX_FAILED_ATTEMPTS => 5;     # wrong codes allowed per login session
+use constant EMAIL_COOLDOWN      => 60;    # seconds between two emailed codes
+
 =head1 NAME
 
 Koha::Auth::TwoFactorAuth- Koha class deal with Two factor authentication
@@ -128,6 +131,40 @@ sub verify {
         }
     }
     return $self->SUPER::verify( $code, $range, $secret32, $timestamp, $interval );
+}
+
+=head3 email_cooldown_remaining
+
+    my $seconds = Koha::Auth::TwoFactorAuth->email_cooldown_remaining($session);
+
+Returns the number of seconds left before another code can be sent by email
+in this session, or 0 if a code can be sent now.
+
+=cut
+
+sub email_cooldown_remaining {
+    my ( $class, $session ) = @_;
+
+    my $sent_at = $session && $session->param('2FA-email-sent-at');
+    return 0 unless $sent_at;
+
+    my $remaining = $sent_at + EMAIL_COOLDOWN - time;
+    return $remaining > 0 ? $remaining : 0;
+}
+
+=head3 record_email_sent
+
+    Koha::Auth::TwoFactorAuth->record_email_sent($session);
+
+Remember that a code has just been sent by email in this session.
+
+=cut
+
+sub record_email_sent {
+    my ( $class, $session ) = @_;
+
+    $session->param( '2FA-email-sent-at', time );
+    $session->flush;
 }
 
 1;

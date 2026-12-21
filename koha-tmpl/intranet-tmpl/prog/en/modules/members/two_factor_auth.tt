@@ -134,7 +134,12 @@
                     },
                     error: function (data) {
                         const error = data.responseJSON && data.responseJSON.error;
-                        const message = error == "no_email" ? _("You do not have an email address defined.") : _("The code could not be sent by email, please contact the Koha administrator.");
+                        const message =
+                            error == "no_email"
+                                ? _("You do not have an email address defined.")
+                                : error == "too_many_requests"
+                                  ? _("A code was sent recently, please wait a moment before requesting another one.")
+                                  : _("The code could not be sent by email, please contact the Koha administrator.");
                         $("#errors").html(message).show();
                     },
                 });

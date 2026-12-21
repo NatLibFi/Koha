@@ -196,7 +196,7 @@ subtest 'Prevent overwriting an existing secret' => sub {
 
 subtest 'email registration and verification' => sub {
 
-    plan tests => 34;
+    plan tests => 37;
 
     $schema->storage->txn_begin;
 
@@ -262,6 +262,10 @@ subtest 'email registration and verification' => sub {
 
     # Code sent, the secret is kept in the session only
     $post->($start)->status_is(200);
+
+    # A code was just sent: wait before asking for another one
+    $post->($start)->status_is(429)->json_is( { error => 'too_many_requests' } );
+
     $session = C4::Auth::get_session( $session->id );
     my $secret32 = $session->param('pending-email-2FA-secret32');
     ok( $secret32, 'Pending secret stored in the session' );
@@ -295,7 +299,7 @@ subtest 'email registration and verification' => sub {
 
 subtest 'send_otp_token' => sub {
 
-    plan tests => 15;
+    plan tests => 20;
 
     $schema->storage->txn_begin;
 
@@ -354,6 +358,21 @@ subtest 'send_otp_token' => sub {
     $tx->req->env( { REMOTE_ADDR => $remote_address } );
 
     # Everything is ok, the email will be sent
+    $t->request_ok($tx)->status_is(200);
+
+    # A code was just sent: wait before asking for another one
+    $tx = $t->ua->build_tx( POST => "/api/v1/auth/otp/token_delivery" );
+    $tx->req->cookies( { name => 'CGISESSID', value => $session->id } );
+    $tx->req->env( { REMOTE_ADDR => $remote_address } );
+    $t->request_ok($tx)->status_is(429)->json_is( { error => 'too_many_requests' } );
+
+    # Cooldown elapsed
+    $session = C4::Auth::get_session( $session->id );
+    $session->param( '2FA-email-sent-at', time - Koha::Auth::TwoFactorAuth::EMAIL_COOLDOWN - 1 );
+    $session->flush;
+    $tx = $t->ua->build_tx( POST => "/api/v1/auth/otp/token_delivery" );
+    $tx->req->cookies( { name => 'CGISESSID', value => $session->id } );
+    $tx->req->env( { REMOTE_ADDR => $remote_address } );
     $t->request_ok($tx)->status_is(200);
 
     # Email fallback disabled: refused and nothing is sent
