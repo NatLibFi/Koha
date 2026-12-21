@@ -6,11 +6,15 @@
         [% Koha.Preference('IntranetSlipPrinterJS') | $raw %]
     [% ELSE %]
         let autoprint = true;
+        // afterprint can fire before print() returns. Defer closing so the
+        // browser can finish handling the print dialog first.
+        window.addEventListener('afterprint', function () {
+            window.setTimeout(function () {
+                window.close();
+            }, 100);
+        }, { once: true });
         window.addEventListener('load', function() {
             window.print();
-            window.onafterprint = function () {
-                window.close();
-            }
         });
     [% END %]
 </script>
