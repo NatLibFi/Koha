@@ -267,7 +267,7 @@ if ( $op eq 'cud-order' ) {
         unitprice               => scalar $input->param('unitprice'),
         order_internalnote      => scalar $input->param('order_internalnote'),
         order_vendornote        => scalar $input->param('order_vendornote'),
-        servicing_instruction   => build_servicing_instruction_json($input),
+        servicing_instruction   => scalar build_servicing_instruction_json($input),
         sort1                   => scalar $input->param('sort1'),
         sort2                   => scalar $input->param('sort2'),
         subscriptionid          => scalar $input->param('subscriptionid'),
