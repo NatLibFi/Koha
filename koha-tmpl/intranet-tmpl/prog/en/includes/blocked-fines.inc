@@ -1,10 +1,10 @@
 [% USE Price %]
 [% USE Categories %]
-[% IF NoIssuesCharge and NoIssuesCharge > 0 %]
+[% IF checkout_debt.charge > 0 %]
     <li>
         <span class="circ-hlt">Charges:</span>
-        <span>Patron has outstanding charges of [% NoIssuesCharge | $Price %].</span>
-        [% IF !Koha.Preference('AllowFineOverride') && NoIssuesCharge.limit && NoIssuesCharge.overlimit %]
+        <span>Patron has outstanding charges of [% checkout_debt.charge | $Price %].</span>
+        [% IF !Koha.Preference('AllowFineOverride') && checkout_debt.overlimit %]
             <span class="circ-hlt">Checkouts are BLOCKED because fine balance is OVER THE LIMIT.</span>
         [% END %]
         [% IF CAN_user_updatecharges_remaining_permissions %]
