@@ -3480,12 +3480,16 @@ sub strings_map {
 
     test_mode will only report which notices would be sent, but nothing will be queued
 
+    With test_mode, include_notice_contents also returns the rendered notice bodies
+    in notice_contents, in the order they were prepared.
+
 =cut
 
 sub queue_notice {
     my ( $self, $params ) = @_;
-    my $letter_params = $params->{letter_params};
-    my $test_mode     = $params->{test_mode};
+    my $letter_params           = $params->{letter_params};
+    my $test_mode               = $params->{test_mode};
+    my $include_notice_contents = $test_mode && $params->{include_notice_contents};
 
     return unless $letter_params;
     return unless exists $params->{message_name} xor $params->{message_transports};    # We only want one of these
@@ -3547,6 +3551,8 @@ sub queue_notice {
         next if $mtt eq 'print' && $print_sent;
         $letter_params->{message_transport_type} = $mtt;
         my $letter = C4::Letters::GetPreparedLetter(%$letter_params);
+        push @{ $return{notice_contents} }, $letter->{content}
+            if $include_notice_contents && $letter && defined $letter->{content};
         C4::Letters::EnqueueLetter(
             {
                 letter                 => $letter,
