@@ -88,6 +88,9 @@
         EXPIRE: _("Expire"),
         MODIFY_CARDNUMBER: _("Modify card number"),
         "RESET 2FA": _("Reset 2FA"),
+        "ADD 2FA KEY": _("Add passkey or security key"),
+        "RENAME 2FA KEY": _("Rename passkey or security key"),
+        "REMOVE 2FA KEY": _("Remove passkey or security key"),
     };
 
     var interface_labels = {

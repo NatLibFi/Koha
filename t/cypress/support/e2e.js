@@ -62,6 +62,11 @@ Cypress.Commands.add("login", (username, password) => {
             var pass =
                 typeof password === "undefined" ? kohaPassword : password;
             cy.visit("/cgi-bin/koha/mainpage.pl?logout.x=1");
+            cy.get("#loginform").then(form => {
+                if (form.find("#set-library-branch:required").val() === "") {
+                    cy.get("#set-library-branch").select(1);
+                }
+            });
             cy.get("#userid").type(user);
             cy.get("#password").type(pass);
             cy.get("#submit-button").click();

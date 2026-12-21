@@ -19,7 +19,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 54;
+use Test::More tests => 55;
 use Test::NoWarnings;
 use Test::Exception;
 use Test::Warn;
@@ -3596,8 +3596,24 @@ subtest 'is_anonymous' => sub {
 
 };
 
+subtest 'two_factor_policy() tests' => sub {
+    plan tests => 2;
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { auth_method => 'two-factor' } } );
+
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthentication', 'enabled' );
+
+    my $policy = $patron->two_factor_policy;
+    isa_ok( $policy, 'Koha::Policy::Patrons::TwoFactorAuth' );
+    is( $policy->next_step, 'additional-auth-needed', 'The policy is about this patron' );
+
+    $schema->storage->txn_rollback;
+};
+
 subtest 'has_2fa_enabled() tests' => sub {
-    plan tests => 3;
+    plan tests => 5;
 
     $schema->storage->txn_begin;
 
@@ -3614,11 +3630,20 @@ subtest 'has_2fa_enabled() tests' => sub {
     $patron->secret('some_secret_value')->store;
     is( $patron->has_2fa_enabled, 1, 'has_2fa_enabled returns 1 when secret is set' );
 
+    # Test patron who only has passkeys or security keys
+    $patron->set( { secret => undef, auth_method => 'two-factor' } )->store;
+    is( $patron->has_2fa_enabled, 1, 'has_2fa_enabled returns 1 when auth_method is two-factor' );
+
+    # Test patron with a key whose auth_method was overwritten, for example by a patron import
+    $patron->auth_method('password')->store;
+    $builder->build_object( { class => 'Koha::WebauthnCredentials', value => { borrowernumber => $patron->id } } );
+    is( $patron->has_2fa_enabled, 1, 'has_2fa_enabled returns 1 when there is a passkey or security key' );
+
     $schema->storage->txn_rollback;
 };
 
 subtest 'reset_2fa() tests' => sub {
-    plan tests => 6;
+    plan tests => 7;
 
     $schema->storage->txn_begin;
 
@@ -3631,6 +3656,8 @@ subtest 'reset_2fa() tests' => sub {
             auth_method => 'two-factor',
         }
     )->store;
+    $builder->build_object(
+        { class => 'Koha::WebauthnCredentials', value => { borrowernumber => $patron->borrowernumber } } );
 
     # Verify 2FA is enabled
     is( $patron->has_2fa_enabled, 1,            '2FA is enabled before reset' );
@@ -3645,8 +3672,9 @@ subtest 'reset_2fa() tests' => sub {
 
     # Verify 2FA has been reset
     $patron->discard_changes;
-    is( $patron->has_2fa_enabled, 0,          '2FA is disabled after reset' );
-    is( $patron->auth_method,     'password', 'auth_method is password after reset' );
+    is( $patron->has_2fa_enabled,             0,          '2FA is disabled after reset' );
+    is( $patron->auth_method,                 'password', 'auth_method is password after reset' );
+    is( $patron->webauthn_credentials->count, 0,          'Passkeys and security keys are deleted' );
 
     $schema->storage->txn_rollback;
 };

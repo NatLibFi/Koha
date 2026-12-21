@@ -66,6 +66,9 @@ sub _send_email_code {
     }
 
     my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
+    if ( $purpose eq 'login' && !$patron->two_factor_policy->accepts_code ) {
+        return $c->render( status => 403, openapi => { error => 'code_not_accepted' } );
+    }
     return $c->render( status => 400, openapi => { error => 'no_email' } )
         if $purpose eq 'registration' && !$patron->notice_email_address;
 
