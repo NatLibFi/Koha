@@ -334,6 +334,7 @@ INSERT INTO systempreferences ( `variable`, `value` ) VALUES
 ('HoldRatioDefault','3'),
 ('HoldsAutoFill','0'),
 ('HoldsAutoFillPrintSlip','0'),
+('HoldsCallnumberSortQueue','classification'),
 ('HoldsCallnumberSortToPull','alphabetical'),
 ('HoldsLog','0'),
 ('HoldsNeedProcessingSIP', '0'),
