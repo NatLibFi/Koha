@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 7;
+use Test::More tests => 8;
 use Test::Mojo;
 use Test::Warn;
 
@@ -525,6 +525,95 @@ subtest 'delete() tests' => sub {
     $schema->storage->txn_rollback;
 };
 
+subtest 'list active orders filtered by basket' => sub {
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 1 } } );
+    my $password = 'thePassword123';
+    $patron->set_password( { password => $password, skip_validation => 1 } );
+    my $userid = $patron->userid;
+
+    my $basket = $builder->build_object(
+        { class => 'Koha::Acquisition::Baskets', value => { is_standing => 1 } }
+    );
+    my $other_basket = $builder->build_object(
+        { class => 'Koha::Acquisition::Baskets', value => { is_standing => 0 } }
+    );
+
+    my @orders;
+    foreach my $values (
+        { orderstatus => 'new' },
+        { orderstatus => 'ordered' },
+        { orderstatus => 'partial', quantityreceived => 1 },
+        { orderstatus => 'complete', quantityreceived => 2 },
+        { orderstatus => 'cancelled', datecancellationprinted => '2026-01-01' },
+        { orderstatus => 'ordered', quantityreceived => 2 },
+        { orderstatus => 'new', basketno => $other_basket->basketno },
+        { orderstatus => 'ordered', basketno => $other_basket->basketno },
+    ) {
+        push @orders, $builder->build_object(
+            {
+                class => 'Koha::Acquisition::Orders',
+                value => {
+                    basketno                => $basket->basketno,
+                    quantity                => 2,
+                    quantityreceived        => 0,
+                    datecancellationprinted => undef,
+                    %$values,
+                },
+            }
+        );
+    }
+
+    my @ids = map { $_->ordernumber } @orders;
+    my @cases = (
+        [ undef, undef, [ 0 .. 7 ], 'no active or basket filter' ],
+        [ undef, $basket->basketno, [ 0 .. 5 ], 'basket filter only' ],
+        [ 1, undef, [ 0, 1, 2, 7 ], 'active filter only' ],
+        [ 1, $basket->basketno, [ 0, 1, 2 ], 'active filter with standing basket' ],
+        [ 1, $other_basket->basketno, [7], 'active filter with ordinary basket' ],
+    );
+
+    foreach my $embed ( '', 'basket' ) {
+        foreach my $case (@cases) {
+            my ( $only_active, $basket_id, $indices, $label ) = @$case;
+            my $query = { 'me.order_id' => { '-in' => \@ids } };
+            $query->{basket_id} = $basket_id if defined $basket_id;
+            my $url = "//$userid:$password@/api/v1/acquisitions/orders?_per_page=-1&q=" . encode_json($query);
+            $url .= "&only_active=$only_active" if defined $only_active;
+            my $headers = $embed ? { 'x-koha-embed' => $embed } : {};
+
+            $t->get_ok( $url => $headers )->status_is( 200, "$label (embed: $embed)" );
+            my $response = $t->tx->res->json;
+            is_deeply(
+                ref($response) eq 'ARRAY' ? [ sort { $a <=> $b } map { $_->{order_id} } @$response ] : $response,
+                [ sort { $a <=> $b } @ids[@$indices] ],
+                'Exactly the expected orders are returned',
+            );
+        }
+    }
+
+    my $query = encode_json(
+        { '-and' => [ { basket_id => $basket->basketno }, { 'me.order_id' => { '-in' => \@ids } } ] }
+    );
+    foreach my $page ( 1, 2 ) {
+        $t->get_ok(
+            "//$userid:$password@/api/v1/acquisitions/orders?only_active=1&q=$query&_order_by=order_id&_per_page=2&_page=$page"
+            => { 'x-koha-embed' => 'basket' }
+        )->status_is(200)->header_is( 'X-Total-Count', 3 );
+        my $response = $t->tx->res->json;
+        is_deeply(
+            ref($response) eq 'ARRAY' ? [ map { $_->{order_id} } @$response ] : $response,
+            $page == 1 ? [ @ids[ 0, 1 ] ] : [ $ids[2] ],
+            'Nested basket filter, sorting and pagination preserve the exact active set',
+        );
+    }
+
+    $schema->storage->txn_rollback;
+    done_testing;
+};
+
 subtest 'Bug 42995 - nested +count embeds with has_many prefetch and pagination' => sub {
 
     plan tests => 8;
@@ -564,11 +653,12 @@ subtest 'Bug 42995 - nested +count embeds with has_many prefetch and pagination'
         {
             class => 'Koha::Acquisition::Orders',
             value => {
-                basketno         => $basket->basketno,
-                orderstatus      => 'new',
-                biblionumber     => $biblio->biblionumber,
-                quantityreceived => 0,
-                quantity         => 1,
+                basketno                => $basket->basketno,
+                orderstatus             => 'new',
+                biblionumber            => $biblio->biblionumber,
+                quantityreceived        => 0,
+                quantity                => 1,
+                datecancellationprinted => undef,
             }
         }
     );
