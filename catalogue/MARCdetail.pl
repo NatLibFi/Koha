@@ -268,9 +268,14 @@ foreach my $field (@fields) {
         }
 
         my $kohafield = $tagslib->{ $field->tag() }->{ $subf[$i][0] }->{kohafield};
-        $item->{ $subf[$i][0] } = output_pref( { str => $item->{ $subf[$i][0] }, dateonly => 1 } )
-            if grep { $kohafield eq $_ }
-            qw( items.dateaccessioned items.onloan items.datelastseen items.datelastborrowed items.replacementpricedate );
+
+        if( not defined $kohafield ) {
+            warn "[NTWIP] Undefined but expected 'kohafield' parameter for biblio $biblionumber for tag ".$field->tag().$subf[$i][0];
+        } else {
+            $item->{ $subf[$i][0] } = output_pref( { str => $item->{ $subf[$i][0] }, dateonly => 1 } )
+                if grep { $kohafield eq $_ }
+                qw( items.dateaccessioned items.onloan items.datelastseen items.datelastborrowed items.replacementpricedate );
+        }
     }
     push @item_loop, $item if $item;
 }
