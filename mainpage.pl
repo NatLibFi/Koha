@@ -92,7 +92,9 @@ if ( C4::Context->only_my_library ) {
 } else {
     my $pendingsuggestions = Koha::Suggestions->search( { status => "ASKED", archived => 0 } );
     my $local_pendingsuggestions_count =
-        $pendingsuggestions->search( { 'me.branchcode' => C4::Context->userenv()->{'branch'} } )->count();
+        C4::Context->userenv() && defined C4::Context->userenv()->{'branch'}
+        ? $pendingsuggestions->search( { 'me.branchcode' => C4::Context->userenv()->{'branch'} } )->count()
+        : '';
     my $pendingsuggestions_count = $pendingsuggestions->count();
     $template->param(
         all_pendingsuggestions => $pendingsuggestions_count != $local_pendingsuggestions_count
