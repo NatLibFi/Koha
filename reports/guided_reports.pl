@@ -1053,6 +1053,7 @@ if ( $op eq 'run' ) {
                     $uniq_params{ $text . $sep . $authorised_value_all } = "$i";
                 }
                 my ( $authorised_value, $param_options ) = split /:/, $authorised_value_all;
+                $param_options //= '';
                 my $all;
                 my $multiple;
                 if ( $param_options eq "all" ) {
