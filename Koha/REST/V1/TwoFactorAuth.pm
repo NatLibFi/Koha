@@ -20,7 +20,7 @@ use Modern::Perl;
 use Mojo::Base 'Mojolicious::Controller';
 use Try::Tiny;
 
-use C4::Letters qw( GetPreparedLetter );
+use Bytes::Random::Secure;
 
 =head1 NAME
 
@@ -40,53 +40,42 @@ sub send_otp_token {
 
     my $c = shift->openapi->valid_input or return;
 
+    return $c->_send_email_code('login');
+}
+
+=head3 _send_email_code
+
+Check email availability and the resend delay for both login and
+registration. Only registration has a separate response for a missing
+email address.
+
+=cut
+
+sub _send_email_code {
+    my ( $c, $purpose ) = @_;
+
     unless ( C4::Context->preference('TwoFactorAuthenticationEmailFallback') ) {
-        return $c->render(
-            status  => 403,
-            openapi => { error => 'email_fallback_disabled' }
-        );
+        return $c->render( status => 403, openapi => { error => 'email_fallback_disabled' } );
     }
 
     my $session = $c->stash('koha.session');
+    return $c->render( status => 400, openapi => { error => 'session_required' } )
+        unless $session;
     if ( Koha::Auth::TwoFactorAuth->email_cooldown_remaining($session) ) {
         return $c->render( status => 429, openapi => { error => 'too_many_requests' } );
     }
 
     my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
+    return $c->render( status => 400, openapi => { error => 'no_email' } )
+        if $purpose eq 'registration' && !$patron->notice_email_address;
 
     return try {
-
-        my $code   = Koha::Auth::TwoFactorAuth->new( { patron => $patron } )->code;
-        my $letter = C4::Letters::GetPreparedLetter(
-            module      => 'members',
-            letter_code => '2FA_OTP_TOKEN',
-            branchcode  => $patron->branchcode,
-            substitute  => { otp_token => $code },
-            tables      => {
-                borrowers => $patron->unblessed,
-            }
-        );
-        my $message_id = C4::Letters::EnqueueLetter(
-            {
-                letter                 => $letter,
-                borrowernumber         => $patron->borrowernumber,
-                message_transport_type => 'email'
-            }
-        );
-        C4::Letters::SendQueuedMessages( { message_id => $message_id } ) if $message_id;
-
-        my $message = C4::Letters::GetMessage($message_id);
-
-        if ( $message->{status} eq 'sent' ) {
-            Koha::Auth::TwoFactorAuth->record_email_sent($session) if $session;
-            return $c->render( status => 200, openapi => {} );
-        } elsif ( $message->{status} eq 'failed' ) {
-            return $c->render( status => 400, openapi => { error => 'email_not_sent' } );
-        }
+        return $c->render( status => 400, openapi => { error => 'email_not_sent' } )
+            unless Koha::Auth::TwoFactorAuth->send_email_code( $session, $patron, $purpose );
+        return $c->render( status => 200, openapi => {} );
     } catch {
         $c->unhandled_exception($_);
     };
-
 }
 
 =head3 registration
@@ -173,80 +162,19 @@ sub verification {
 
 Start a registration that delivers the codes by email instead of an authenticator app.
 
-A secret is generated and kept server side in the session (it is never sent to the browser),
-and a code derived from it is emailed to the patron. The email fallback must be enabled.
+The email fallback must be enabled.
 
 =cut
 
 sub email_registration {
 
     my $c = shift->openapi->valid_input or return;
-
-    unless ( C4::Context->preference('TwoFactorAuthenticationEmailFallback') ) {
-        return $c->render(
-            status  => 403,
-            openapi => { error => 'email_fallback_disabled' }
-        );
-    }
-
-    my $session = $c->stash('koha.session');
-    return $c->render( status => 400, openapi => { error => 'session_required' } )
-        unless $session;
-
-    if ( Koha::Auth::TwoFactorAuth->email_cooldown_remaining($session) ) {
-        return $c->render( status => 429, openapi => { error => 'too_many_requests' } );
-    }
-
-    my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
-
-    return $c->render( status => 400, openapi => { error => 'no_email' } )
-        unless $patron->notice_email_address;
-
-    return try {
-        my $secret   = Koha::AuthUtils::generate_salt( 'weak', 16 );
-        my $auth     = Koha::Auth::TwoFactorAuth->new( { patron => $patron, secret => $secret } );
-        my $code     = $auth->code;
-        my $secret32 = $auth->secret32;    # set by the call to code
-        $auth->clear;
-
-        my $letter = C4::Letters::GetPreparedLetter(
-            module      => 'members',
-            letter_code => '2FA_OTP_TOKEN',
-            branchcode  => $patron->branchcode,
-            substitute  => { otp_token => $code },
-            tables      => {
-                borrowers => $patron->unblessed,
-            }
-        );
-        my $message_id = C4::Letters::EnqueueLetter(
-            {
-                letter                 => $letter,
-                borrowernumber         => $patron->borrowernumber,
-                message_transport_type => 'email'
-            }
-        );
-        C4::Letters::SendQueuedMessages( { message_id => $message_id } ) if $message_id;
-
-        my $message = C4::Letters::GetMessage($message_id);
-        unless ( $message && $message->{status} eq 'sent' ) {
-            return $c->render( status => 400, openapi => { error => 'email_not_sent' } );
-        }
-
-        # Only remember the secret once the code has been sent
-        $session->param( 'pending-email-2FA-secret32', $secret32 );
-        Koha::Auth::TwoFactorAuth->record_email_sent($session);
-
-        return $c->render( status => 200, openapi => {} );
-    } catch {
-        $c->unhandled_exception($_);
-    };
-
+    return $c->_send_email_code('registration');
 }
 
 =head3 email_verification
 
-Verify the code emailed by email_registration. On success the pending secret is stored on the
-patron and two-factor authentication is enabled.
+Enable two-factor authentication after verifying the emailed code.
 
 =cut
 
@@ -261,24 +189,22 @@ sub email_verification {
         );
     }
 
-    my $session  = $c->stash('koha.session');
-    my $secret32 = $session && $session->param('pending-email-2FA-secret32');
-    return $c->render( status => 400, openapi => { error => 'no_pending_registration' } )
-        unless $secret32;
-
-    my $patron = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
+    my $session = $c->stash('koha.session');
+    my $patron  = Koha::Patrons->find( $c->stash('koha.user')->borrowernumber );
 
     return try {
-        my $auth     = Koha::Auth::TwoFactorAuth->new( { patron => $patron, secret32 => $secret32 } );
-        my $verified = $auth->verify( scalar $c->param('pin_code'), undef, $secret32, undef, 30 );
-        $auth->clear;
-
+        my $verified = Koha::Auth::TwoFactorAuth->verify_email_code(
+            $session, $patron, 'registration',
+            scalar $c->param('pin_code')
+        );
+        return $c->render( status => 400, openapi => { error => 'no_pending_registration' } )
+            unless defined $verified;
         return $c->render( status => 400, openapi => { error => "Invalid pin" } )
             unless $verified;
 
-        $session->clear( ['pending-email-2FA-secret32'] );
-        $session->flush;
-
+        # Email enrolment still needs a private base32 secret for the two-factor account.
+        my $secret32 =
+            Bytes::Random::Secure->new( NonBlocking => 1 )->string_from( 'abcdefghijklmnopqrstuvwxyz234567', 32 );
         _enable_2fa( $patron, $secret32 );
 
         return $c->render_resource_deleted;

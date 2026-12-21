@@ -196,7 +196,7 @@ subtest 'Prevent overwriting an existing secret' => sub {
 
 subtest 'email registration and verification' => sub {
 
-    plan tests => 37;
+    plan tests => 38;
 
     $schema->storage->txn_begin;
 
@@ -260,30 +260,46 @@ subtest 'email registration and verification' => sub {
     $post->($start)->status_is(400)->json_is( { error => 'no_email' } );
     $patron->email('to@example.org')->store;
 
-    # Code sent, the secret is kept in the session only
+    # Capture the generated code before the notice is redacted.
+    my $letters = Test::MockModule->new('C4::Letters');
+    my $prepare = \&C4::Letters::GetPreparedLetter;
+    my $pin_code;
+    $letters->mock(
+        'GetPreparedLetter',
+        sub {
+            my %params = @_;
+            $pin_code = $params{substitute}->{otp_token} if $params{letter_code} eq '2FA_OTP_TOKEN';
+            return $prepare->(@_);
+        }
+    );
+    t::lib::Mocks::mock_preference( 'TwoFactorAuthenticationEmailCodeValidity', 5 );
     $post->($start)->status_is(200);
 
     # A code was just sent: wait before asking for another one
     $post->($start)->status_is(429)->json_is( { error => 'too_many_requests' } );
 
     $session = C4::Auth::get_session( $session->id );
-    my $secret32 = $session->param('pending-email-2FA-secret32');
-    ok( $secret32, 'Pending secret stored in the session' );
+    my $pending = $session->param('2FA-email-code');
+    ok( $pending,                    'Registration is pending in the session' );
+    ok( $pin_code =~ /\A[0-9]{6}\z/, 'Six-digit code sent' );
     is( $patron->get_from_storage->auth_method, 'password', 'Not enabled before verification' );
 
     # Wrong code
-    $post->( $verify, { pin_code => '000000' } )->status_is(400)->json_is( { error => 'Invalid pin' } );
+    my $wrong_code = $pin_code eq '000000' ? '000001' : '000000';
+    $post->( $verify, { pin_code => $wrong_code } )->status_is(400)->json_is( { error => 'Invalid pin' } );
     is( $patron->get_from_storage->auth_method, 'password', 'Still not enabled' );
 
-    # Right code
-    my $pin_code = Koha::Auth::TwoFactorAuth->new( { patron => $patron, secret32 => $secret32 } )->code;
+    # The emailed code remains valid after the first minute.
+    $pending->{expires} -= 60;
+    $session->param( '2FA-email-code', $pending );
+    $session->flush;
     $post->( $verify, { pin_code => $pin_code } )->status_is(204);
 
     $patron = $patron->get_from_storage;
-    is( $patron->auth_method,    'two-factor', 'auth_method is two-factor' );
-    is( $patron->decoded_secret, $secret32,    'The pending secret has been stored' );
+    is( $patron->auth_method, 'two-factor', 'auth_method is two-factor' );
+    ok( $patron->decoded_secret, 'A secret has been stored on enrolment' );
     $session = C4::Auth::get_session( $session->id );
-    is( $session->param('pending-email-2FA-secret32'), undef, 'Pending secret removed from the session' );
+    is( $session->param('2FA-email-code'), undef, 'Email code consumed on enrolment' );
     is(
         Koha::Notice::Messages->search( { borrowernumber => $patron->borrowernumber, letter_code => '2FA_ENABLE' } )
             ->count,

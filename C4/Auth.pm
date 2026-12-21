@@ -945,11 +945,13 @@ sub checkauth {
         {
             my $patron   = Koha::Patrons->find( { userid => $userid } );
             my $auth     = Koha::Auth::TwoFactorAuth->new( { patron => $patron } );
-            my $verified = $auth->verify($otp_token);
+            my $verified = $auth->verify($otp_token)
+                || Koha::Auth::TwoFactorAuth->verify_email_code( $session, $patron, 'login', $otp_token );
             $auth->clear;
             if ($verified) {
 
                 # The token is correct, the user is fully logged in!
+                $session->clear( ['2FA-email-code'] );
                 $auth_state = 'completed';
                 $session->param( 'waiting-for-2FA',       0 );
                 $session->param( 'waiting-for-2FA-setup', 0 );
