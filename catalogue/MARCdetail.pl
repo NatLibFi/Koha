@@ -246,8 +246,10 @@ foreach my $field (@fields) {
 
     # loop through each subfield
     for my $i ( 0 .. $#subf ) {
-        next if ( $tagslib->{ $field->tag() }->{ $subf[$i][0] }->{tab} ne 10 );
-        next if ( $tagslib->{ $field->tag() }->{ $subf[$i][0] }->{hidden} =~ /-7|-4|-3|-2|2|3|5|8/ );
+        next if ( defined $tagslib->{ $field->tag() }->{ $subf[$i][0] }->{tab}
+            and $tagslib->{ $field->tag() }->{ $subf[$i][0] }->{tab} ne 10 );
+        next if ( defined $tagslib->{ $field->tag() }->{ $subf[$i][0] }->{hidden}
+            and $tagslib->{ $field->tag() }->{ $subf[$i][0] }->{hidden} =~ /-7|-4|-3|-2|2|3|5|8/ );
 
         push @item_subfield_codes, $subf[$i][0];
         $witness{ $subf[$i][0] } =
