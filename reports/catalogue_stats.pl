@@ -66,7 +66,7 @@ my $output_input     = $input->param("output");
 my $basename         = "Export";
 my $basename_input   = $input->param("basename");
 
-our $sep = C4::Context->csv_delimiter( scalar $input->param("sep") );
+our $sep = C4::Context->csv_delimiter( scalar $input->param("sep") // '' );
 
 my $item_itype;
 
